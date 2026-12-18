@@ -478,6 +478,29 @@ fun SmsDetectorScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (!log.isProcessed) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = log.parsedAmount?.let {
+                                        String.format(Locale.getDefault(), "₹%.2f", it)
+                                    } ?: "No amount found",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Button(
+                                    onClick = { viewModel.approveSmsLog(log) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    enabled = (log.parsedAmount ?: 0.0) > 0.0
+                                ) {
+                                    Text("Approve", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                     }
                 }
             }
