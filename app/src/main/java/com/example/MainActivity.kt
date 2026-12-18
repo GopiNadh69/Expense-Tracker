@@ -16,10 +16,12 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -50,7 +52,8 @@ enum class AppScreen(
     DASHBOARD("Dashboard", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
     TRANSACTIONS("Expenses", Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
     SMS_DETECTOR("Bank SMS", Icons.Filled.Sms, Icons.Outlined.Sms),
-    RECEIPT_OCR("Receipt OCR", Icons.Filled.DocumentScanner, Icons.Outlined.DocumentScanner)
+    RECEIPT_OCR("Receipt OCR", Icons.Filled.DocumentScanner, Icons.Outlined.DocumentScanner),
+    INSIGHTS("Insights", Icons.Filled.PieChart, Icons.Outlined.PieChart)
 }
 
 class MainActivity : ComponentActivity() {
@@ -229,6 +232,11 @@ fun MainAppScaffold() {
                 AppScreen.RECEIPT_OCR -> {
                     ReceiptScannerScreen(
                         viewModel = viewModel
+                    )
+                }
+                AppScreen.INSIGHTS -> {
+                    InsightsScreen(
+                        state = state
                     )
                 }
             }
