@@ -40,7 +40,7 @@ class SmsReceiver : BroadcastReceiver() {
                 return
             }
 
-            val classifier = NaiveBayesClassifier()
+            val classifier = NaiveBayesClassifier.getInstance(context)
             val parser = BankSmsParser(classifier)
             val parsed = parser.parse(body)
             val repository = ExpenseRepository(context.applicationContext)
