@@ -1,0 +1,6 @@
+{
+  "name": "Expense Tracker",
+  "description": "Offline-first, client-side expense tracker utilizing Naive Bayes algorithm for bank SMS classification and on-device OCR receipt scanning with local Room SQLite persistence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
