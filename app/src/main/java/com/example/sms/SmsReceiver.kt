@@ -8,7 +8,6 @@ import android.util.Log
 import com.example.data.ExpenseRepository
 import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
-import com.example.model.Expense
 import com.example.model.SmsMessageLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,15 +19,26 @@ class SmsReceiver : BroadcastReceiver() {
         if (intent.action == Telephony.Sms.Intents.SMS_RECEIVED_ACTION) {
             val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
             val fullBody = StringBuilder()
-            var sender = "Unknown"
+            var sender = ""
 
             for (sms in messages) {
                 fullBody.append(sms.messageBody)
-                sender = sms.displayOriginatingAddress ?: sms.originatingAddress ?: "Bank Alert"
+                sender = sms.displayOriginatingAddress ?: sms.originatingAddress ?: ""
             }
 
             val body = fullBody.toString()
             Log.d("SmsReceiver", "Received SMS from $sender: $body")
+
+            // Only bank alerts are considered. Anything from an unknown sender is dropped before
+            // parsing, so personal texts, OTPs and spam never reach the SMS log or the ledger.
+            if (!isKnownBankSender(sender)) {
+                Log.d("SmsReceiver", "Ignoring SMS from unrecognised sender $sender")
+                return
+            }
+            if (!hasDebitOrCreditVerb(body)) {
+                Log.d("SmsReceiver", "Ignoring bank SMS with no debit/credit verb from $sender")
+                return
+            }
 
             val classifier = NaiveBayesClassifier()
             val parser = BankSmsParser(classifier)
@@ -38,7 +48,8 @@ class SmsReceiver : BroadcastReceiver() {
 
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    val now = System.currentTimeMillis()
+                    // Log only. Nothing reaches the ledger until the user approves the entry from
+                    // the Bank SMS screen, which writes the expense and marks this row processed.
                     repository.addSmsLog(
                         SmsMessageLog(
                             sender = sender,
@@ -48,32 +59,60 @@ class SmsReceiver : BroadcastReceiver() {
                             predictedCategory = parsed.predictedCategory.displayName,
                             confidence = parsed.confidence,
                             isProcessed = false,
-                            receivedAtMillis = now
+                            receivedAtMillis = System.currentTimeMillis()
                         )
                     )
-
-                    if (parsed.amount != null && parsed.amount > 0 && parsed.confidence >= 0.70) {
-                        repository.addExpense(
-                            Expense(
-                                amount = parsed.amount,
-                                category = parsed.predictedCategory.displayName,
-                                merchant = parsed.merchant ?: "Bank Transaction",
-                                type = parsed.type,
-                                paymentMethod = if (parsed.accountMask != null) "Card ending ${parsed.accountMask}" else "Debit Card",
-                                source = "SMS_AUTO",
-                                rawText = body,
-                                confidence = parsed.confidence,
-                                notes = "Auto-detected from bank SMS ($sender)",
-                                dateMillis = now
-                            )
-                        )
-                    }
                 } catch (e: Exception) {
-                    Log.e("SmsReceiver", "Failed to process SMS", e)
+                    Log.e("SmsReceiver", "Failed to log SMS", e)
                 } finally {
                     pendingResult.finish()
                 }
             }
+        }
+    }
+
+    companion object {
+
+        /**
+         * Sender IDs of the banks and payment apps whose alerts this app accepts. Indian bank
+         * senders arrive with a two letter operator prefix ("AD-HDFCBK", "VK-HDFCBK"), which is
+         * stripped before matching. Add a sender ID here to support another bank. Numeric senders
+         * are only accepted when listed explicitly, so a message from a personal number is ignored.
+         */
+        private val KNOWN_BANK_SENDERS = setOf(
+            "HDFCBK", "HDFCBN", "HDFCCC",
+            "SBIINB", "SBISMS", "SBICRD", "SBIBNK",
+            "ICICIB", "ICICIC", "ICICIN",
+            "AXISBK", "AXISBN",
+            "KOTAKB", "KOTAKK", "KKBKSB",
+            "IDBIBK", "IDBIB", "IDFBK",
+            "YESBK", "YESBNK",
+            "INDUSB", "INDBK", "PNBBNK", "PNBSMS",
+            "BOIIND", "CANARA", "CBINBK", "UNIONB",
+            "FEDBNK", "RBLBNK", "BANDHN", "AUBANK",
+            "CITIBK", "HSBCIN", "SCBANK", "DBSBNK",
+            "PAYTM", "PAYTMB", "PHONPE", "GOOGLP", "AMZNIN", "MOBIKW"
+        )
+
+        /**
+         * Words that mean money moved. A bank SMS without one of these is an OTP, a balance
+         * update or a promotion rather than a transaction.
+         */
+        private val TRANSACTION_VERBS = listOf(
+            "debited", "debit", "withdrawn", "withdrawal", "spent", "charged", "paid",
+            "purchase", "transferred", "credited", "credit", "deposited", "received",
+            "refund", "refunded", "cashback", "reversed"
+        )
+
+        fun isKnownBankSender(rawSender: String?): Boolean {
+            if (rawSender.isNullOrBlank()) return false
+            val normalised = rawSender.uppercase().trim().substringAfterLast('-').trim()
+            if (normalised.isEmpty()) return false
+            return normalised in KNOWN_BANK_SENDERS
+        }
+
+        fun hasDebitOrCreditVerb(body: String): Boolean {
+            return TRANSACTION_VERBS.any { body.contains(it, ignoreCase = true) }
         }
     }
 }
