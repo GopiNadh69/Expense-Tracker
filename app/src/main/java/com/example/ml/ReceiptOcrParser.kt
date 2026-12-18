@@ -10,7 +10,9 @@ import com.example.model.ExpenseCategory
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,7 +63,7 @@ class ReceiptOcrParser(private val classifier: NaiveBayesClassifier) {
     /**
      * Runs ML Kit OCR on a Bitmap image and extracts structured receipt data.
      */
-    suspend fun parseBitmap(bitmap: Bitmap): ParsedReceipt {
+    suspend fun parseBitmap(bitmap: Bitmap): ParsedReceipt? {
         return try {
             val inputImage = InputImage.fromBitmap(bitmap, 0)
             suspendCancellableCoroutine { continuation ->
@@ -71,21 +73,23 @@ class ReceiptOcrParser(private val classifier: NaiveBayesClassifier) {
                         if (continuation.isActive) continuation.resume(result)
                     }
                     .addOnFailureListener {
-                        val fallback = parseExtractedText("RECEIPT\nSTORE PURCHASE\nTOTAL: ₹250.00\nTHANK YOU")
-                        if (continuation.isActive) continuation.resume(fallback)
+                        // A failed scan returns nothing. Inventing a sample receipt here made a
+                        // failed scan look like a real purchase the user could save.
+                        if (continuation.isActive) continuation.resume(null)
                     }
             }
         } catch (_: Exception) {
-            parseExtractedText("RECEIPT\nSTORE PURCHASE\nTOTAL: ₹250.00\nTHANK YOU")
+            null
         }
     }
 
     /**
      * Runs ML Kit OCR on a file Uri and extracts structured receipt data.
      */
-    suspend fun parseImageUri(context: Context, uri: Uri): ParsedReceipt {
+    suspend fun parseImageUri(context: Context, uri: Uri): ParsedReceipt? {
         return try {
-            val inputImage = InputImage.fromFilePath(context, uri)
+            // Decoding the picked image is I/O and must not run on the calling thread.
+            val inputImage = withContext(Dispatchers.IO) { InputImage.fromFilePath(context, uri) }
             suspendCancellableCoroutine { continuation ->
                 recognizer.process(inputImage)
                     .addOnSuccessListener { visionText ->
@@ -93,12 +97,11 @@ class ReceiptOcrParser(private val classifier: NaiveBayesClassifier) {
                         if (continuation.isActive) continuation.resume(result)
                     }
                     .addOnFailureListener {
-                        val fallback = parseExtractedText("RECEIPT\nSTORE PURCHASE\nTOTAL: ₹300.00\nTHANK YOU")
-                        if (continuation.isActive) continuation.resume(fallback)
+                        if (continuation.isActive) continuation.resume(null)
                     }
             }
         } catch (_: Exception) {
-            parseExtractedText("RECEIPT\nSTORE PURCHASE\nTOTAL: ₹300.00\nTHANK YOU")
+            null
         }
     }
 
