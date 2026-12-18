@@ -271,7 +271,7 @@ The SMS permission must be granted for the receiver to fire.
 
 The first Robolectric run downloads its Android runtime jars, so it needs network access once.
 
-Six test classes, 19 tests:
+Seven test classes, 20 tests:
 
 | File | What it covers |
 | --- | --- |
@@ -281,16 +281,50 @@ Six test classes, 19 tests:
 | `ExpenseJarTest.kt` | 2 tests: the jar's ball-generation maths (at least one ball per category, total count honoured, ordering by size) |
 | `ExampleUnitTest.kt` | template leftover, `2 + 2 = 4` |
 | `ExampleRobolectricTest.kt` | template leftover, reads `app_name` from resources |
+| `BankSmsClassifierEvalTest.kt` | 1 test: the held-out evaluation below, printing a confusion matrix and per-category precision and recall |
 
-What these tests do **not** do is measure accuracy on messages the model has not seen. The classification cases are close paraphrases of the seeded training sentences, and the parser cases are the app's own demo templates, so they show the plumbing works rather than that the classifier generalises. An evaluation set with a confusion matrix is the next thing this project needs, and it is written up in `CODE-FIXES.md`.
+The first six classes show the plumbing works: the classification cases are close paraphrases of the seeded sentences, and the parser cases are the app's own demo templates. The seventh is the one that measures accuracy on messages the model has not seen.
+
+### Evaluation on held-out SMS
+
+`app/src/test/resources/sms_eval.csv` holds 60 labelled messages written the way banks and payment apps actually word them, kept apart from the seeded training data so the model has never seen them. `BankSmsClassifierEvalTest` runs them through the classifier, prints the confusion matrix and the per-category precision and recall, and fails the build if the numbers drop below the floors it asserts.
+
+```bash
+./gradlew test --tests "com.example.BankSmsClassifierEvalTest" --info
+```
+
+Reference result on that set:
+
+| Measure | Value |
+| --- | --- |
+| Accuracy | 51/60 (85.0%) |
+| Macro recall | 0.85 |
+| Weakest category | Entertainment, recall 0.50 |
+
+| Category | Precision | Recall |
+| --- | --- | --- |
+| Food & Dining | 0.83 | 0.83 |
+| Groceries | 1.00 | 0.67 |
+| Shopping | 0.83 | 0.83 |
+| Transportation | 1.00 | 1.00 |
+| Utilities & Bills | 1.00 | 1.00 |
+| Entertainment | 1.00 | 0.50 |
+| Health & Fitness | 1.00 | 0.83 |
+| Housing & Rent | 0.75 | 1.00 |
+| Miscellaneous | 0.71 | 0.83 |
+| Salary & Income | 0.67 | 1.00 |
+
+Nine of the sixty go astray. Three of them land in Salary & Income, the strongest prior in the seeded data, which pulls in messages that carry credit-style wording; the rest are merchants the seeds have never seen, such as DMart, Croma, Practo, Cult.fit and PVR, where the only usable signal left is a generic token. Both are vocabulary problems rather than maths problems, so the fix is more seeded examples per category, not a different algorithm.
+
+The labels are hand-written and the set is small, so read 85% as an indication rather than a precise figure.
 
 ## Known limitations
 
-- **Accuracy is not measured.** The only evidence is the eight demo templates, seven of which classify as expected. There is no held-out evaluation set and no confusion matrix yet.
+- **Accuracy on unseen messages is 85%.** Measured on the 60 hand-labelled messages described above, so it is an indication rather than a precise figure.
 - **Digit fragments pollute the bag of words.** `₹2,499.00` becomes `499` and `00`, and those tokens can outvote the merchant name. This is the cause of the one failing demo case.
 - **The reported confidence is clamped.** It never shows below 45%, so a genuinely uncertain prediction looks more certain than it is.
-- **Incoming SMS are added automatically.** The receiver parses every incoming message and, when it finds an amount and the confidence clears 70%, writes it straight into the ledger. The in-app flow has an Approve button; the receiver does not. This is the most important thing to fix.
-- **Corrections do not survive a restart.** When you override a suggested category, the classifier trains on it in memory. The counts are re-seeded on every launch, so the model forgets.
+- **Incoming SMS still need a tap.** The receiver now accepts only known bank sender IDs and only messages that contain a debit or credit verb, and it logs them without touching the ledger. Each one is approved from the SMS History list on the Bank SMS screen. A bank whose sender ID is missing from the allowlist in `SmsReceiver.kt` is skipped, so that list needs extending for a bank it does not know.
+- **Corrections persist but are never pruned.** A category correction is added to `naive_bayes_state.json` in the app's files directory and replayed on top of the seeded data on the next launch. Changing the seeded training data does not clear that file, so a correction that has outlived its usefulness stays until the file is deleted.
 - **If OCR fails, a placeholder receipt is parsed** (a synthetic `STORE PURCHASE ₹250`) instead of showing an error, which can look like a real result.
 - **The database has no migrations.** It is version 1 with `exportSchema = false`, so any schema change needs a migration path or a wipe.
 - **The first-run sample data is real rows.** Seven demo transactions are inserted on first launch (once, tracked in SharedPreferences) so the dashboard is not empty. They have to be deleted by hand.
