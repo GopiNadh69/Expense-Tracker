@@ -64,6 +64,10 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
 
     private val currentCalendar = Calendar.getInstance()
 
+    // Id of the SMS log row created by the most recent manual parse, so approving it can
+    // mark that row processed instead of leaving a second pending copy behind.
+    private var lastSmsLogId: String? = null
+
     init {
         updatePeriodLabel()
         refreshBackupSummaries()
@@ -405,7 +409,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
                     isProcessed = false,
                     receivedAtMillis = System.currentTimeMillis()
                 )
-            )
+            ).onSuccess { logId -> lastSmsLogId = logId }
         }
         return parsed
     }
@@ -426,7 +430,42 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
             notes = "Auto-detected via Naive Bayes bank SMS parser"
         )
         addExpense(expense)
+        markLastSmsLogProcessed()
         _uiState.update { it.copy(lastParsedSms = null) }
+    }
+
+    /**
+     * Approves one pending SMS log from the history list: writes it to the ledger and marks the
+     * log row processed so it is not offered again.
+     */
+    fun approveSmsLog(log: SmsMessageLog) {
+        val parsed = smsParser.parse(log.body)
+        val amount = log.parsedAmount ?: parsed.amount
+        if (amount == null || amount <= 0.0) {
+            _uiState.update {
+                it.copy(errorMessage = "That SMS has no amount, so it cannot be added to the ledger.")
+            }
+            return
+        }
+        val expense = Expense(
+            amount = amount,
+            category = log.predictedCategory,
+            merchant = log.parsedMerchant ?: parsed.merchant ?: "Unknown Merchant",
+            type = parsed.type,
+            paymentMethod = if (parsed.accountMask != null) "Card ending ${parsed.accountMask}" else "Debit Card",
+            source = "SMS_AUTO",
+            rawText = log.body,
+            confidence = log.confidence,
+            notes = "Approved from bank SMS (${log.sender})"
+        )
+        addExpense(expense)
+        viewModelScope.launch { repository.markSmsProcessed(log.id) }
+    }
+
+    private fun markLastSmsLogProcessed() {
+        val logId = lastSmsLogId ?: return
+        lastSmsLogId = null
+        viewModelScope.launch { repository.markSmsProcessed(logId) }
     }
 
     /**
