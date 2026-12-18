@@ -41,6 +41,14 @@ class LocalBackupManager(private val context: Context) {
         private const val BACKUP_VERSION = 1
         private const val CSV_LINE_END = "\r\n"
         private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+
+        // Limits for an imported file. Anything outside them is treated as not a valid backup.
+        private const val MAX_IMPORT_CHARS = 8 * 1024 * 1024
+        private const val MAX_IMPORT_RECORDS = 20000
+        private const val MAX_TEXT_LENGTH = 2000
+        private const val MAX_AMOUNT = 1_000_000_000.0
+        private const val MIN_DATE_MILLIS = 0L
+        private const val MAX_DATE_MILLIS = 4102444800000L // 2100-01-01
     }
 
     fun suggestedExportFileName(): String {
@@ -237,9 +245,12 @@ class LocalBackupManager(private val context: Context) {
      * Parses a JSON backup string into a list of Expense entities.
      */
     fun parseBackupJson(content: String): List<Expense>? {
+        // A backup this app wrote is a few hundred KB at most. Anything larger is not one of ours.
+        if (content.length > MAX_IMPORT_CHARS) return null
         return try {
             val root = JSONObject(content)
             val records = root.getJSONArray("records")
+            if (records.length() > MAX_IMPORT_RECORDS) return null
             val list = mutableListOf<Expense>()
             val now = System.currentTimeMillis()
 
@@ -247,21 +258,25 @@ class LocalBackupManager(private val context: Context) {
                 val obj = records.getJSONObject(i)
                 val dateMillis = obj.optLong("dateMillis", now)
                 val createdAtMillis = obj.optLong("createdAtMillis", dateMillis)
-                val rawText = obj.optString("rawText").takeIf { it.isNotEmpty() }
+                val rawText = obj.optString("rawText").take(MAX_TEXT_LENGTH).takeIf { it.isNotEmpty() }
                 val rawId = obj.optString("id", "").ifBlank { UUID.randomUUID().toString() }
+                val declaredType = obj.optString("type", "EXPENSE")
 
+                // Every field is clamped or normalised: a backup file is untrusted input.
                 val expense = Expense(
                     id = rawId,
-                    amount = obj.optDouble("amount", 0.0),
-                    category = obj.optString("category", ExpenseCategory.FOOD_AND_DINING.displayName),
-                    merchant = obj.optString("merchant", "Unknown"),
-                    type = obj.optString("type", "EXPENSE"),
-                    paymentMethod = obj.optString("paymentMethod", "Cash"),
-                    source = obj.optString("source", "MANUAL"),
+                    amount = obj.optDouble("amount", 0.0).coerceIn(0.0, MAX_AMOUNT),
+                    category = ExpenseCategory.fromString(
+                        obj.optString("category", ExpenseCategory.FOOD_AND_DINING.displayName)
+                    ).displayName,
+                    merchant = obj.optString("merchant", "Unknown").take(MAX_TEXT_LENGTH),
+                    type = if (declaredType.equals("INCOME", ignoreCase = true)) "INCOME" else "EXPENSE",
+                    paymentMethod = obj.optString("paymentMethod", "Cash").take(MAX_TEXT_LENGTH),
+                    source = obj.optString("source", "MANUAL").take(MAX_TEXT_LENGTH),
                     rawText = rawText,
-                    confidence = obj.optDouble("confidence", 1.0),
-                    notes = obj.optString("notes", ""),
-                    dateMillis = dateMillis,
+                    confidence = obj.optDouble("confidence", 1.0).coerceIn(0.0, 1.0),
+                    notes = obj.optString("notes", "").take(MAX_TEXT_LENGTH),
+                    dateMillis = dateMillis.coerceIn(MIN_DATE_MILLIS, MAX_DATE_MILLIS),
                     createdAtMillis = createdAtMillis,
                     updatedAtMillis = now
                 )
@@ -298,6 +313,7 @@ class LocalBackupManager(private val context: Context) {
      * Reads and parses expenses from a specified local backup file (or latest backup by default).
      */
     fun loadBackup(fileName: String = LATEST_BACKUP_NAME): List<Expense>? {
+        if (!isSafeBackupName(fileName)) return null
         val file = File(backupDir, fileName)
         if (!file.exists()) return null
         return try {
@@ -357,7 +373,19 @@ class LocalBackupManager(private val context: Context) {
     }
 
     fun deleteBackup(fileName: String): Boolean {
+        if (!isSafeBackupName(fileName)) return false
         val file = File(backupDir, fileName)
         return if (file.exists()) file.delete() else false
+    }
+
+    /**
+     * Backup names are plain file names inside the backups directory. Rejecting separators and
+     * ".." keeps a name that came from anywhere but the directory listing from escaping it.
+     */
+    private fun isSafeBackupName(fileName: String): Boolean {
+        return fileName.isNotBlank() &&
+            !fileName.contains('/') &&
+            !fileName.contains('\\') &&
+            !fileName.contains("..")
     }
 }
