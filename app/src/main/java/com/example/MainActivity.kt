@@ -278,6 +278,7 @@ fun MainAppScaffold() {
                     allBackups = state.allBackups,
                     currentRecordCount = state.allExpenses.size,
                     suggestedFileName = viewModel.backupManager.suggestedExportFileName(),
+                    suggestedCsvFileName = viewModel.backupManager.suggestedCsvFileName(),
                     isProcessing = state.isBackingUpOrRestoring,
                     onBackupNow = {
                         viewModel.backupToPhone()
@@ -292,6 +293,9 @@ fun MainAppScaffold() {
                     },
                     onExportToUri = { uri ->
                         viewModel.exportBackupToUri(uri)
+                    },
+                    onExportCsvToUri = { uri ->
+                        viewModel.exportCsvToUri(uri)
                     },
                     onImportFromUri = { uri ->
                         viewModel.importBackupFromUri(
