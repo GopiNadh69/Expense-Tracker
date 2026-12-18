@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.BackupFileSummary
+import com.example.data.BudgetStore
 import com.example.data.ExpenseRepository
 import com.example.data.LocalBackupManager
 import com.example.ml.BankSmsParser
@@ -40,6 +41,7 @@ data class ExpenseUiState(
     val netBalance: Double = 0.0,
     val pieSlices: List<PieSliceData> = emptyList(),
     val categoryBreakdown: Map<ExpenseCategory, Double> = emptyMap(),
+    val budgets: Map<ExpenseCategory, Double> = emptyMap(),
     val searchQuery: String = "",
     val selectedCategoryFilter: ExpenseCategory? = null,
     val isLoading: Boolean = false,
@@ -58,6 +60,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     val receiptOcrParser = ReceiptOcrParser(classifier)
     private val repository = ExpenseRepository(application.applicationContext)
     val backupManager = LocalBackupManager(application.applicationContext)
+    private val budgetStore = BudgetStore(application.applicationContext)
 
     private val _uiState = MutableStateFlow(ExpenseUiState())
     val uiState: StateFlow<ExpenseUiState> = _uiState.asStateFlow()
@@ -67,6 +70,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     init {
         updatePeriodLabel()
         refreshBackupSummaries()
+        _uiState.update { it.copy(budgets = budgetStore.getAll()) }
         observeData()
         viewModelScope.launch {
             repository.seedSampleExpensesIfFirstLaunch()
@@ -187,6 +191,14 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.deleteExpense(expenseId)
         }
+    }
+
+    /**
+     * Stores the monthly budget for each category. A null amount clears that category's budget.
+     */
+    fun setCategoryBudgets(updated: Map<ExpenseCategory, Double?>) {
+        updated.forEach { (category, amount) -> budgetStore.setBudget(category, amount) }
+        _uiState.update { it.copy(budgets = budgetStore.getAll()) }
     }
 
     fun refreshBackupSummaries() {
