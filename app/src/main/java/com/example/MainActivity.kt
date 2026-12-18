@@ -236,7 +236,8 @@ fun MainAppScaffold() {
                 }
                 AppScreen.INSIGHTS -> {
                     InsightsScreen(
-                        state = state
+                        state = state,
+                        onSetBudgets = { budgets -> viewModel.setCategoryBudgets(budgets) }
                     )
                 }
             }
