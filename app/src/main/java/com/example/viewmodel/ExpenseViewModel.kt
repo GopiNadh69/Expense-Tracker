@@ -53,7 +53,7 @@ data class ExpenseUiState(
 
 class ExpenseViewModel(application: Application) : AndroidViewModel(application) {
 
-    val classifier = NaiveBayesClassifier()
+    val classifier = NaiveBayesClassifier.getInstance(application)
     val smsParser = BankSmsParser(classifier)
     val receiptOcrParser = ReceiptOcrParser(classifier)
     private val repository = ExpenseRepository(application.applicationContext)
