@@ -53,6 +53,7 @@ fun ReceiptScannerScreen(
     var isScanning by remember { mutableStateOf(false) }
     var saveSuccessMessage by remember { mutableStateOf<String?>(null) }
     var showRawText by remember { mutableStateOf(false) }
+    var scanErrorMessage by remember { mutableStateOf<String?>(null) }
 
     // Visual Media Picker (Zero-permission photo picker)
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -62,8 +63,12 @@ fun ReceiptScannerScreen(
             scope.launch {
                 isScanning = true
                 saveSuccessMessage = null
+                scanErrorMessage = null
                 val result = viewModel.receiptOcrParser.parseImageUri(context, uri)
                 parsedReceipt = result
+                if (result == null) {
+                    scanErrorMessage = "That photo could not be read. Try again with more light, or add the expense by hand."
+                }
                 isScanning = false
             }
         }
@@ -238,6 +243,17 @@ fun ReceiptScannerScreen(
                                     Text("OCR Processing...", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
+                        }
+
+                        val scanError = scanErrorMessage
+                        if (scanError != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = scanError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
