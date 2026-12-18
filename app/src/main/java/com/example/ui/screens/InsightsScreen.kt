@@ -14,21 +14,32 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.model.Expense
 import com.example.model.ExpenseCategory
@@ -61,6 +72,7 @@ private data class MonthChange(
 @Composable
 fun InsightsScreen(
     state: ExpenseUiState,
+    onSetBudgets: (Map<ExpenseCategory, Double?>) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val spendExpenses = remember(state.filteredExpenses) {
@@ -71,6 +83,10 @@ fun InsightsScreen(
     val shares = remember(state.categoryBreakdown, state.totalExpense) {
         categorySharesOf(state.categoryBreakdown, state.totalExpense)
     }
+    val monthSpendByCategory = remember(state.allExpenses) {
+        currentMonthSpendByCategory(state.allExpenses)
+    }
+    var showBudgetDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -278,7 +294,142 @@ fun InsightsScreen(
                 }
             }
         }
+
+        // Budget against actual
+        item {
+            SectionCard(title = "This month against budget") {
+                val budgeted = ExpenseCategory.entries.filter { (state.budgets[it] ?: 0.0) > 0.0 }
+                if (budgeted.isEmpty()) {
+                    Text(
+                        text = "No budgets set yet. Set one per category to track it here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                } else {
+                    budgeted.forEach { category ->
+                        val budget = state.budgets[category] ?: 0.0
+                        val spent = monthSpendByCategory[category] ?: 0.0
+                        val used = if (budget > 0.0) spent / budget else 0.0
+                        val over = spent > budget
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = category.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${formatAmount(spent)} of ${formatAmount(budget)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { used.coerceAtMost(1.0).toFloat() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = if (over) MaterialTheme.colorScheme.error else category.color
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (over) {
+                                String.format(Locale.getDefault(), "Over by %s", formatAmount(spent - budget))
+                            } else {
+                                String.format(Locale.getDefault(), "%s left", formatAmount(budget - spent))
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+                }
+                OutlinedButton(
+                    onClick = { showBudgetDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Set monthly budgets")
+                }
+            }
+        }
     }
+
+    if (showBudgetDialog) {
+        BudgetDialog(
+            budgets = state.budgets,
+            onDismiss = { showBudgetDialog = false },
+            onSave = { updated ->
+                onSetBudgets(updated)
+                showBudgetDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun BudgetDialog(
+    budgets: Map<ExpenseCategory, Double>,
+    onDismiss: () -> Unit,
+    onSave: (Map<ExpenseCategory, Double?>) -> Unit
+) {
+    val amounts = remember {
+        mutableStateMapOf<ExpenseCategory, String>().apply {
+            ExpenseCategory.entries.forEach { category ->
+                val existing = budgets[category]
+                put(category, if (existing != null) existing.toString() else "")
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Monthly budgets") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = "Leave a field empty to remove that budget.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                ExpenseCategory.entries.forEach { category ->
+                    OutlinedTextField(
+                        value = amounts[category] ?: "",
+                        onValueChange = { amounts[category] = it },
+                        label = { Text(category.displayName) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val updated = mutableMapOf<ExpenseCategory, Double?>()
+                    ExpenseCategory.entries.forEach { category ->
+                        updated[category] = (amounts[category] ?: "").trim().toDoubleOrNull()
+                    }
+                    onSave(updated)
+                }
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 private data class CategoryShare(
@@ -331,6 +482,14 @@ private fun categorySharesOf(
         .filter { it.value > 0.0 }
         .map { CategoryShare(it.key, it.value, it.value / total) }
         .sortedByDescending { it.total }
+}
+
+private fun currentMonthSpendByCategory(expenses: List<Expense>): Map<ExpenseCategory, Double> {
+    val thisMonthStart = startOfMonth(Calendar.getInstance(), 0)
+    return expenses
+        .filter { it.type != "INCOME" && it.dateMillis >= thisMonthStart }
+        .groupBy { ExpenseCategory.fromString(it.category) }
+        .mapValues { entry -> entry.value.sumOf { it.amount } }
 }
 
 private fun monthOnMonthChange(expenses: List<Expense>): MonthChange {
