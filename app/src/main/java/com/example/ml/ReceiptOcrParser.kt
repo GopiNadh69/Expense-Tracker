@@ -216,11 +216,17 @@ class ReceiptOcrParser(private val classifier: NaiveBayesClassifier) {
 
     private fun tryParseDate(str: String?): Date? {
         if (str == null) return null
-        val formats = listOf("MM/dd/yyyy", "MM-dd-yyyy", "dd/MM/yyyy", "yyyy-MM-dd", "yyyy/MM/dd", "MMM dd, yyyy")
+        // dd/MM first: this app is built for India, where 05/12/2026 is 5 December, not 12 May.
+        // Parsing is strict, so an impossible date such as 31/02/2026 yields no date at all
+        // instead of silently rolling over into March.
+        val formats = listOf("dd/MM/yyyy", "dd-MM-yyyy", "yyyy-MM-dd", "yyyy/MM/dd", "MMM dd, yyyy")
         for (fmt in formats) {
             try {
-                return SimpleDateFormat(fmt, Locale.US).parse(str)
-            } catch (_: Exception) { }
+                val formatter = SimpleDateFormat(fmt, Locale.US).apply { isLenient = false }
+                return formatter.parse(str)
+            } catch (_: Exception) {
+                // Not this format. Try the next one, and give up with no date if none fit.
+            }
         }
         return null
     }
