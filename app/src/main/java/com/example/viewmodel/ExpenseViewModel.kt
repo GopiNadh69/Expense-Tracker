@@ -320,6 +320,33 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
+     * Exports the live ledger as CSV to a user-chosen destination so it opens in Excel or Sheets.
+     */
+    fun exportCsvToUri(uri: Uri) {
+        val currentList = _uiState.value.allExpenses
+        _uiState.update { it.copy(isBackingUpOrRestoring = true) }
+        val result = backupManager.exportCsvToUri(uri, currentList)
+        result.fold(
+            onSuccess = { count ->
+                _uiState.update {
+                    it.copy(
+                        isBackingUpOrRestoring = false,
+                        statusNotification = "Exported $count transactions to CSV!"
+                    )
+                }
+            },
+            onFailure = { err ->
+                _uiState.update {
+                    it.copy(
+                        isBackingUpOrRestoring = false,
+                        statusNotification = "CSV export failed: ${err.localizedMessage ?: "Unable to write file"}"
+                    )
+                }
+            }
+        )
+    }
+
+    /**
      * Imports transactions from an external JSON backup file (from another phone, Drive, Email, etc.)
      * into the local Room SQLite database.
      */
