@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.model.PieSliceData
 import com.example.model.ExpenseCategory
 import java.util.Locale
 import kotlin.math.abs
@@ -53,13 +54,6 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
-
-data class PieSliceData(
-    val category: ExpenseCategory,
-    val amount: Double,
-    val percentage: Float,
-    val color: Color
-)
 
 data class JarBallSpec(
     val id: Int,
