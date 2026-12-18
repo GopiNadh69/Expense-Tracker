@@ -316,20 +316,22 @@ fun MainAppScaffold() {
                     },
                     onShareBackupFile = {
                         val file = viewModel.prepareShareableBackupFile()
-                        val contentUri = FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            file
-                        )
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "application/json"
-                            putExtra(Intent.EXTRA_STREAM, contentUri)
-                            putExtra(Intent.EXTRA_SUBJECT, "Expense Tracker Backup")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        if (file != null) {
+                            val contentUri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                file
+                            )
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/json"
+                                putExtra(Intent.EXTRA_STREAM, contentUri)
+                                putExtra(Intent.EXTRA_SUBJECT, "Expense Tracker Backup")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(
+                                Intent.createChooser(shareIntent, "Share Expense Backup File")
+                            )
                         }
-                        context.startActivity(
-                            Intent.createChooser(shareIntent, "Share Expense Backup File")
-                        )
                     },
                     onDismiss = { isBackupRestoreDialogOpen = false }
                 )
