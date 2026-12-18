@@ -1,6 +1,9 @@
 package com.example.ml
 
+import android.content.Context
 import com.example.model.ExpenseCategory
+import org.json.JSONObject
+import java.io.File
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
@@ -22,7 +25,15 @@ data class ClassificationExplanation(
     val recognizedTokens: List<String>
 )
 
-class NaiveBayesClassifier {
+/**
+ * Multinomial Naive Bayes classifier for bank SMS.
+ *
+ * The seeded training data below is always the starting point. Counts learned from user
+ * corrections are kept separately and mirrored to [stateFile] as JSON, so a correction made in
+ * the app survives a restart. Pass null (the default) for a throwaway in-memory classifier, which
+ * is what the tests use.
+ */
+class NaiveBayesClassifier(private val stateFile: File? = null) {
 
     private val stopWords = setOf(
         "a", "an", "the", "and", "or", "of", "to", "in", "for", "on", "with", "at",
@@ -38,8 +49,14 @@ class NaiveBayesClassifier {
     private val totalWordsPerCategory = mutableMapOf<ExpenseCategory, Int>()
     private val vocabulary = mutableSetOf<String>()
 
+    // Only what was learned from user corrections, which is what gets written to disk.
+    private val learnedDocCounts = mutableMapOf<ExpenseCategory, Int>()
+    private val learnedWordCounts = mutableMapOf<ExpenseCategory, MutableMap<String, Int>>()
+    private val learnedTotalWords = mutableMapOf<ExpenseCategory, Int>()
+
     init {
         seedTrainingData()
+        loadLearnedState()
     }
 
     private fun seedTrainingData() {
@@ -122,21 +139,110 @@ class NaiveBayesClassifier {
         trainSample("Refund credited back to card ending 4012 ₹450.00", ExpenseCategory.INCOME)
     }
 
-    private fun trainSample(text: String, category: ExpenseCategory, repeat: Int = 1) {
+    private fun trainSample(
+        text: String,
+        category: ExpenseCategory,
+        repeat: Int = 1,
+        record: Boolean = false
+    ) {
         val tokens = tokenize(text)
         repeat(repeat) {
             categoryDocCounts[category] = (categoryDocCounts[category] ?: 0) + 1
+            if (record) {
+                learnedDocCounts[category] = (learnedDocCounts[category] ?: 0) + 1
+            }
             val catWordMap = wordCounts.getOrPut(category) { mutableMapOf() }
+            val learnedWordMap = if (record) learnedWordCounts.getOrPut(category) { mutableMapOf() } else null
             for (token in tokens) {
                 catWordMap[token] = (catWordMap[token] ?: 0) + 1
                 totalWordsPerCategory[category] = (totalWordsPerCategory[category] ?: 0) + 1
                 vocabulary.add(token)
+                if (learnedWordMap != null) {
+                    learnedWordMap[token] = (learnedWordMap[token] ?: 0) + 1
+                    learnedTotalWords[category] = (learnedTotalWords[category] ?: 0) + 1
+                }
             }
         }
     }
 
     fun train(text: String, category: ExpenseCategory) {
-        trainSample(text, category, repeat = 3)
+        trainSample(text, category, repeat = 3, record = true)
+        saveLearnedState()
+    }
+
+    /**
+     * Replays the corrections saved on a previous run on top of the seeded training data.
+     * A missing or unreadable file leaves the classifier exactly as seeded.
+     */
+    private fun loadLearnedState() {
+        val file = stateFile ?: return
+        if (!file.exists()) return
+        try {
+            val root = JSONObject(file.readText())
+            val docCounts = root.optJSONObject(KEY_DOC_COUNTS) ?: return
+            val totalWords = root.optJSONObject(KEY_TOTAL_WORDS)
+            val wordCountsJson = root.optJSONObject(KEY_WORD_COUNTS)
+
+            for (category in ExpenseCategory.entries) {
+                val learnedDocs = docCounts.optInt(category.name, 0)
+                if (learnedDocs > 0) {
+                    learnedDocCounts[category] = learnedDocs
+                    categoryDocCounts[category] = (categoryDocCounts[category] ?: 0) + learnedDocs
+                }
+
+                val learnedWords = totalWords?.optInt(category.name, 0) ?: 0
+                if (learnedWords > 0) {
+                    learnedTotalWords[category] = learnedWords
+                    totalWordsPerCategory[category] = (totalWordsPerCategory[category] ?: 0) + learnedWords
+                }
+
+                val categoryWords = wordCountsJson?.optJSONObject(category.name)
+                if (categoryWords != null) {
+                    val catWordMap = wordCounts.getOrPut(category) { mutableMapOf() }
+                    val learnedWordMap = learnedWordCounts.getOrPut(category) { mutableMapOf() }
+                    val tokens = categoryWords.keys()
+                    while (tokens.hasNext()) {
+                        val token = tokens.next()
+                        val count = categoryWords.optInt(token, 0)
+                        if (count > 0) {
+                            learnedWordMap[token] = count
+                            catWordMap[token] = (catWordMap[token] ?: 0) + count
+                            vocabulary.add(token)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // A corrupt state file simply falls back to the seeded training data.
+        }
+    }
+
+    private fun saveLearnedState() {
+        val file = stateFile ?: return
+        try {
+            val docCounts = JSONObject()
+            learnedDocCounts.forEach { (category, count) -> docCounts.put(category.name, count) }
+
+            val totalWords = JSONObject()
+            learnedTotalWords.forEach { (category, count) -> totalWords.put(category.name, count) }
+
+            val wordCountsJson = JSONObject()
+            learnedWordCounts.forEach { (category, counts) ->
+                val categoryWords = JSONObject()
+                counts.forEach { (token, count) -> categoryWords.put(token, count) }
+                wordCountsJson.put(category.name, categoryWords)
+            }
+
+            val root = JSONObject()
+            root.put(KEY_DOC_COUNTS, docCounts)
+            root.put(KEY_TOTAL_WORDS, totalWords)
+            root.put(KEY_WORD_COUNTS, wordCountsJson)
+
+            file.parentFile?.mkdirs()
+            file.writeText(root.toString())
+        } catch (_: Exception) {
+            // Saving is best effort: the in-memory model keeps working if the write fails.
+        }
     }
 
     fun tokenize(text: String): List<String> {
@@ -207,5 +313,28 @@ class NaiveBayesClassifier {
             rawLogScore = logScores[bestCategory] ?: 0.0,
             recognizedTokens = tokens
         )
+    }
+
+    companion object {
+        private const val STATE_FILE_NAME = "naive_bayes_state.json"
+        private const val KEY_DOC_COUNTS = "docCounts"
+        private const val KEY_TOTAL_WORDS = "totalWords"
+        private const val KEY_WORD_COUNTS = "wordCounts"
+
+        @Volatile
+        private var INSTANCE: NaiveBayesClassifier? = null
+
+        /**
+         * The one classifier shared by the SMS receiver and the UI, so a category correction made
+         * in the app also applies to automatic detection. Learned counts live in
+         * filesDir/naive_bayes_state.json and are replayed on the next launch.
+         */
+        fun getInstance(context: Context): NaiveBayesClassifier {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: NaiveBayesClassifier(
+                    File(context.applicationContext.filesDir, STATE_FILE_NAME)
+                ).also { INSTANCE = it }
+            }
+        }
     }
 }
