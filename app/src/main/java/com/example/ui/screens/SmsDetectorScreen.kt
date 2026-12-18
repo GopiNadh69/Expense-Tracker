@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.ml.BankSmsParser
+import com.example.ml.displayConfidence
 import com.example.ml.ParsedBankMessage
 import com.example.model.ExpenseCategory
 import com.example.model.SmsMessageLog
@@ -282,7 +283,7 @@ fun SmsDetectorScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Naive Bayes Confidence: ${(parsed.confidence * 100).toInt()}%",
+                                        text = "Naive Bayes Confidence: ${(displayConfidence(parsed.confidence) * 100).toInt()}%",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
