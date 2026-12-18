@@ -39,11 +39,18 @@ class LocalBackupManager(private val context: Context) {
     companion object {
         const val LATEST_BACKUP_NAME = "latest_backup.json"
         private const val BACKUP_VERSION = 1
+        private const val CSV_LINE_END = "\r\n"
+        private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
     }
 
     fun suggestedExportFileName(): String {
         val dateStr = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
         return "ExpenseTracker_Backup_$dateStr.json"
+    }
+
+    fun suggestedCsvFileName(): String {
+        val dateStr = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+        return "ExpenseTracker_Ledger_$dateStr.csv"
     }
 
     /**
@@ -165,6 +172,65 @@ class LocalBackupManager(private val context: Context) {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /**
+     * Exports the ledger as CSV to a user-selected Uri so it can be opened in Excel or Sheets.
+     * The file carries a UTF-8 byte order mark, which is what makes Excel read the rupee sign and
+     * any accented merchant name correctly instead of showing mojibake.
+     */
+    fun exportCsvToUri(uri: Uri, expenses: List<Expense>): Result<Int> {
+        return try {
+            val csv = serializeExpensesCsv(expenses)
+
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(UTF8_BOM)
+                out.write(csv.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: return Result.failure(IllegalStateException("Could not open selected destination for writing."))
+
+            Result.success(expenses.size)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * One row per record with a header row. Fields are quoted only when they contain a comma,
+     * a quote or a line break, per RFC 4180, so the file stays readable and still parses.
+     */
+    private fun serializeExpensesCsv(expenses: List<Expense>): String {
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val timeFormat = SimpleDateFormat("HH:mm", Locale.US)
+        val builder = StringBuilder()
+
+        builder.append("Date,Time,Type,Category,Merchant,Amount,Payment Method,Source,Confidence,Notes,Raw Text")
+        builder.append(CSV_LINE_END)
+
+        for (expense in expenses.sortedByDescending { it.dateMillis }) {
+            val date = Date(expense.dateMillis)
+            builder.append(csvField(dateFormat.format(date))).append(',')
+            builder.append(csvField(timeFormat.format(date))).append(',')
+            builder.append(csvField(expense.type)).append(',')
+            builder.append(csvField(expense.category)).append(',')
+            builder.append(csvField(expense.merchant)).append(',')
+            builder.append(String.format(Locale.US, "%.2f", expense.amount)).append(',')
+            builder.append(csvField(expense.paymentMethod)).append(',')
+            builder.append(csvField(expense.source)).append(',')
+            builder.append(String.format(Locale.US, "%.2f", expense.confidence)).append(',')
+            builder.append(csvField(expense.notes)).append(',')
+            builder.append(csvField(expense.rawText ?: ""))
+            builder.append(CSV_LINE_END)
+        }
+
+        return builder.toString()
+    }
+
+    private fun csvField(value: String): String {
+        val needsQuoting = value.contains(',') || value.contains('"') ||
+            value.contains('\n') || value.contains('\r')
+        if (!needsQuoting) return value
+        return "\"" + value.replace("\"", "\"\"") + "\""
     }
 
     /**
