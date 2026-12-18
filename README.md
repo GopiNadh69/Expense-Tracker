@@ -1,0 +1,309 @@
+# Expense Tracker
+
+An Android app that keeps a personal expense ledger on the phone itself. It reads bank SMS messages and photos of receipts, works out what each one was, puts it in a category, and records it. Everything lives in a local SQLite database. There is no account, no server, and the app does not request the internet permission.
+
+This is my final year B.Tech (Data Science) team project, 2027.
+
+**Screenshots**
+
+<!-- TODO: replace these with real screenshots. Suggested files: docs/screenshots/dashboard.png, sms.png, ocr.png, expenses.png -->
+
+| Dashboard | Bank SMS | Receipt OCR |
+| --- | --- | --- |
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Bank SMS](docs/screenshots/sms.png) | ![Receipt OCR](docs/screenshots/ocr.png) |
+
+<!-- TODO: add a short GIF of the expense jar here if you record one: docs/screenshots/jar.gif -->
+
+## What it does
+
+- **Manual entries.** Add or edit a transaction in a bottom sheet. As you type the merchant name, the classifier suggests a category and pre-selects it, and you can override it.
+- **Bank SMS.** Paste a bank message or receive one, and the app pulls out the amount, the merchant, the last four digits of the card or account, and whether it is money in or money out. It then predicts a category with a multinomial Naive Bayes classifier written in Kotlin, and shows the maths behind the prediction.
+- **Receipt OCR.** Pick a photo of a receipt. Google's ML Kit reads the text on the device, and a parser pulls out merchant, date, total, tax and line items, then classifies the purchase.
+- **Dashboard.** Totals for a day, week, month, year or all time, with previous and next period navigation, a category breakdown, and an interactive glass jar that fills with balls sized by category spend.
+- **Backup and restore.** JSON snapshots written to app storage, a "clear everything but back it up first" flow, export and import through the system file picker, and sharing a backup file through the share sheet.
+
+## The four screens
+
+**Dashboard.** Three summary cards (Spent, Income, Net), a timeframe selector across the top, a category breakdown, the expense jar, and the transaction list for the selected period. A floating button opens the add sheet.
+
+The jar is drawn entirely with Compose `Canvas`: a glass body, a falling-ball physics loop with gravity, bounce damping and wall collisions, and balls coloured and sized by category. Tapping a category in the legend boosts the balls of that category, and shaking the phone shakes the jar. It is a visualisation, not a chart, but the number of balls and their sizes are derived from the real category totals.
+
+**Expenses.** The full list with search across merchant, category and notes, category filter chips, edit and delete, and the import and restore entry points.
+
+**Bank SMS.** An SMS permission card, eight preset bank message templates, a free text box, an "Analyze with Naive Bayes" button, the result card (category, confidence, amount, merchant, type, account mask), an "Approve & Add to Expense Ledger" button, a collapsible maths panel, and the last five detected messages.
+
+**Receipt OCR.** A photo picker, four sample receipts that are drawn as bitmaps in code so the screen works on an emulator with no camera or gallery, the parsed fields, a toggle for the raw OCR text, and a save button.
+
+## Tech stack
+
+| Area | What is used |
+| --- | --- |
+| Language | Kotlin 2.2.10, Java 11 source/target |
+| UI | Jetpack Compose, Material 3 (Compose BOM 2024.09.00), Material icons extended |
+| State | `AndroidViewModel` + `StateFlow` + `collectAsStateWithLifecycle` |
+| Local storage | Room 2.7.0 (SQLite) with KSP, plus JSON files for backups |
+| OCR | ML Kit Text Recognition 16.0.1 (Latin, on device) |
+| Async | Kotlin coroutines |
+| Build | Gradle 9.3.1 (wrapper), Android Gradle Plugin 9.1.1, Kotlin Compose plugin, KSP, Secrets plugin |
+| SDK levels | minSdk 24, compileSdk 36, targetSdk 36 |
+| Tests | JUnit 4, Robolectric 4.16.1, coroutines-test, Compose UI test (androidTest) |
+
+The only third-party runtime dependency is ML Kit. No networking library, no analytics, no crash reporting.
+
+## Architecture
+
+Single module, one activity, four screens selected by a bottom navigation bar rather than a nav graph. State is held in one `ExpenseUiState` data class, so there is a single source of truth for the whole app.
+
+```
+app/src/main/java/com/example/
+├── MainActivity.kt              activity, scaffold, top bar, bottom nav, screen switching
+├── model/
+│   ├── Expense.kt               Room entity: the ledger row
+│   ├── ExpenseCategory.kt       the ten categories: display name, colour, icon, seed keywords
+│   ├── SmsMessageLog.kt         Room entity: every SMS the app has looked at
+│   └── Timeframe.kt             DAILY / WEEKLY / MONTHLY / YEARLY / ALL_TIME
+├── data/
+│   ├── AppDatabase.kt           Room database singleton (expense_tracker_local.db)
+│   ├── ExpenseDao.kt            observe, insert, update, delete, count
+│   ├── SmsLogDao.kt             observe, insert, mark processed
+│   ├── ExpenseRepository.kt     wraps the DAOs, returns Result, seeds first-run sample data
+│   └── LocalBackupManager.kt    JSON snapshots, export/import via SAF, share file
+├── ml/
+│   ├── NaiveBayesClassifier.kt  tokeniser, seeded training data, classify() with full explanation
+│   ├── BankSmsParser.kt         regex layer for amount / merchant / account mask / income, plus templates
+│   └── ReceiptOcrParser.kt      ML Kit wrapper, receipt text parser, sample receipt bitmaps
+├── sms/SmsReceiver.kt           BroadcastReceiver for incoming SMS
+├── viewmodel/ExpenseViewModel.kt  UI state, period filtering, totals, pie slices, all mutations
+└── ui/
+    ├── screens/                 Dashboard, Expenses, SmsDetector, ReceiptScanner
+    ├── components/              add/edit sheet, expense card, jar, timeframe selector, backup dialogs
+    └── theme/                   colours, type, theme
+```
+
+**Data flow.** Room exposes `Flow<List<Expense>>`. The repository passes it through, the ViewModel collects it and recomputes everything that depends on the selected timeframe, the search text and the category filter in one function (`recalculateMetrics`), then publishes a new `ExpenseUiState`. Compose screens read from that state and call back into the ViewModel for changes. Nothing writes to the UI directly.
+
+**Why one state object.** The dashboard, the list and the jar all show the same numbers filtered different ways, and recomputing them together keeps them consistent. The cost is that `recalculateMetrics` runs on every emission and every filter change, which is fine for a personal ledger (hundreds of rows) and would need to move to a background query if this ever handled tens of thousands.
+
+**Database.** Two tables, version 1:
+
+- `expenses` (`id` TEXT primary key, amount, category, merchant, type, paymentMethod, source, rawText, confidence, notes, dateMillis, createdAtMillis, updatedAtMillis)
+- `sms_logs` (`id`, sender, body, parsedAmount, parsedMerchant, predictedCategory, confidence, isProcessed, receivedAtMillis, createdAtMillis)
+
+`source` records where a row came from: `MANUAL`, `SMS_AUTO` or `OCR_RECEIPT`. `rawText` keeps the original SMS or the OCR text so a row can always be traced back to what produced it.
+
+**Backups.** `LocalBackupManager` writes two files into `filesDir/backups`: a timestamped snapshot and `latest_backup.json`. The format is a small JSON envelope:
+
+```json
+{
+  "version": 1,
+  "timestamp": 1766000000000,
+  "formattedDate": "Dec 18, 2026 at 05:10 PM",
+  "totalRecords": 7,
+  "totalExpense": 6497.0,
+  "totalIncome": 65000.0,
+  "isAutoBackup": false,
+  "records": [ { "id": "...", "amount": 450.0, "category": "Food & Dining", "...": "..." } ]
+}
+```
+
+Export and import go through the Storage Access Framework, so the app never asks for storage permission, and sharing uses a `FileProvider` with a single `files-path` for `backups/`.
+
+## How the SMS classification works
+
+There are two layers. A regex layer pulls out the fields that must be exact, and the Naive Bayes classifier decides the category from the words. Keeping them separate matters: a classifier should not be guessing amounts, and a regex should not be guessing meaning.
+
+### 1. Tokenisation
+
+`NaiveBayesClassifier.tokenize()` does five things, in order:
+
+1. Lowercase the text.
+2. Replace every character that is not a letter, digit or whitespace with a space. This drops currency symbols, punctuation and the `*` in masked card numbers.
+3. Split on whitespace.
+4. Drop tokens shorter than two characters, and drop stop words.
+5. Drop tokens that are four or more digits in a row, which are account numbers, OTPs and reference numbers.
+
+The stop word list is bank boilerplate rather than English: `acct`, `account`, `card`, `ending`, `ref`, `no`, `id`, `txn`, `txnid`, `transaction`, `dated`, `via`, `using`, `balance`, `avail`, `available`, `info`, `dear`, `customer`, `bank`, `alert`, `notification`, `otp`, `thank`, `you`, plus ordinary function words. The point is that every bank writes "debited from A/c ending 4012", and those words carry no category signal.
+
+### 2. Seeded training data
+
+The model has no labelled corpus to train on, so it starts from data written by hand in `seedTrainingData()`:
+
+- Each category has a list of seed keywords in `ExpenseCategory.defaultKeywords` (13 to 24 per category). Each keyword phrase is trained **eight times**, which is a crude way of saying "a keyword is strong evidence".
+- 59 hand-written example messages, in the phrasing Indian and US banks actually use, spread across nine categories. `Miscellaneous` has keywords only.
+
+That gives 1,581 training documents over a vocabulary of 363 distinct tokens. All of it is in memory, in three maps: documents per category, word counts per category, and total words per category.
+
+### 3. The maths
+
+For a message tokenised into tokens `w1 … wn`, the classifier scores every category `C` and picks the highest:
+
+```
+score(C) = log P(C) + Σ log P(wi | C)
+```
+
+**Prior.** `P(C) = documents(C) / total documents`. With the seed data this ranges from 0.068 (Housing & Rent, Salary & Income) to 0.128 (Transportation). It is really a measure of how many seed examples a category got, not of how often people spend in it, so it is a weak prior.
+
+**Likelihood, with Laplace smoothing.**
+
+```
+P(w | C) = (count(w, C) + 1) / (totalWords(C) + |V|)
+```
+
+The `+1` means an unseen word gets a small non-zero probability instead of zero, so one unknown token cannot wipe out a whole category. `|V|` is the size of the whole vocabulary (363), not just the words seen in that category, which keeps the probabilities normalised.
+
+**Log space.** Multiplying a few dozen small probabilities underflows a double, so the implementation sums logarithms instead. Adding logs is the same as multiplying the probabilities, and it is numerically stable.
+
+**Back to probabilities.** The scores are logarithms, so the code subtracts the largest score (for stability), exponentiates each one, and divides by the sum. That is a softmax, and the result is a probability per category that sums to 1. This is what the maths panel in the app draws as bars.
+
+**Reported confidence.** The top probability, clamped into the range 45% to 99.5%. The floor exists so a weak prediction does not display as "12% confident" and look broken, but it does mean the number is not a true probability at the bottom end. It is a display value.
+
+### 4. Worked example
+
+Take the HDFC template from the app:
+
+```
+₹450.00 debited from HDFC Bank A/c **4102 on 24-OCT to SWIGGY. Avl bal: ₹42,100.
+```
+
+After tokenising, the bag of words is:
+
+```
+450, 00, debited, hdfc, 24, oct, swiggy, avl, bal, 42, 100
+```
+
+For Food & Dining, the prior is `log(0.1176) = -2.14`, and the tokens contribute:
+
+| token | count in Food & Dining | P(token \| category) | log P |
+| --- | --- | --- | --- |
+| swiggy | 9 | 0.01667 | -4.094 |
+| debited | 2 | 0.00500 | -5.298 |
+| 450 | 1 | 0.00333 | -5.704 |
+| 00 | 1 | 0.00333 | -5.704 |
+| oct | 1 | 0.00333 | -5.704 |
+| hdfc | 0 | 0.00167 | -6.397 |
+| 24, avl, bal, 42, 100 | 0 | 0.00167 | -6.397 each |
+
+Total `-67.03`. `swiggy` alone accounts for most of the evidence in favour of Food, because it appears in the keyword list and in one hand-written example, so its count is 9 against a smoothed baseline of 1. The final softmax over all ten categories gives Food & Dining 64.6%, Salary & Income 9.2% and Transportation 6.2%.
+
+The same numbers, run over the app's eight demo templates, put seven in the expected category. The one that misses is the Kotak/Amazon message, which comes out as Housing & Rent (36.2%) with Shopping second (32.1%). The reason is in the table above: `₹2,499.00` tokenises to `499`, `00` and `85,000` to `85`, `000`, and those bare digit fragments are strong evidence in whichever category happens to have the smallest corpus. Housing & Rent has the fewest tokens, so its smoothed likelihoods are the least diluted. That is a real weakness of the tokeniser, not of Naive Bayes, and it is the first thing an evaluation set would surface.
+
+### 5. The regex layer
+
+`BankSmsParser` runs before the classifier and extracts what has to be exact:
+
+- **Amount.** Three patterns, tried in order: a currency token followed by a number (`₹450.00`, `Rs. 1,299`, `INR 699`, `$45`), a debit or credit verb followed by a number (`debited ... 450`), and `amount of 450`. Commas in thousands are stripped and one or two decimal places are allowed. The first positive match wins.
+- **Merchant.** `at`, `to`, `for` or `spent on` followed by 2 to 35 characters, ending at a terminator such as `on`, `via`, `using`, `ref`, `dated`, `balance` or a full stop. Falls back to a UPI handle after `VPA` or `UPI`, or to `purchase at`. The result is then trimmed of trailing clauses.
+- **Account mask.** `ending`, `a/c`, `acct` or `card`, an optional `no.`, then four digits with any `x` or `*` prefix, and everything but the digits is stripped.
+- **Direction.** If the text contains `credited`, `deposited`, `refund`, `salary` or `received from`, the transaction is `INCOME`. If the classifier then disagrees, `INCOME` wins, because a salary credit is never a food purchase.
+
+The classifier only sees the full message text, including the parts the regex layer already used. That is deliberate: "to SWIGGY" is exactly the evidence the category needs, and stripping it out first would remove it.
+
+## Receipt OCR
+
+1. A photo arrives as a bitmap (from the picker) or a file `Uri`, wrapped in an ML Kit `InputImage`.
+2. `TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)` runs on device and returns the raw text.
+3. `parseExtractedText()` works line by line:
+   - **Merchant**: the first plausible line in the top five that is 3 to 40 characters, not a header word (`receipt`, `tax invoice`, `welcome`, `thank you` and similar), and not purely digits and punctuation.
+   - **Date**: three regexes (day/month/year, ISO, and `Mon dd, yyyy`) tried against every line, parsed against six formats.
+   - **Total**: the largest amount on a line containing `total`, `grand total`, `amount due`, `balance`, `net amount` or `subtotal`. If no such line exists, the largest amount anywhere on the receipt.
+   - **Tax**: the amount on a line containing `tax`, `vat` or `gst`, accepted only below 500 so a total is not mistaken for tax.
+   - **Line items**: lines shaped like `name  123.45`.
+4. Merchant name, item names and the full text are joined and passed to the same Naive Bayes classifier for a category.
+5. Payment method is `Credit Card` if the text mentions visa, mastercard, amex or card, otherwise `Card`.
+
+The four sample receipts are drawn into bitmaps at runtime (`createSampleReceiptBitmap`) with `Canvas.drawText`, so the whole screen can be demonstrated on an emulator with no photos on it.
+
+## Build and run
+
+**You need:** Android Studio recent enough for AGP 9.1 (the wrapper pins Gradle 9.3.1), a JDK 17 or newer (Studio's bundled one is fine), and Android SDK platform 36 with build tools installed.
+
+**The keystore step.** `app/build.gradle.kts` wires both build types to keystores that are deliberately not in the repository:
+
+- `debug` uses `debug.keystore` at the project root, which is in `.gitignore`.
+- `release` uses `my-upload-key.jks` at the project root, with the passwords read from `STORE_PASSWORD` and `KEY_PASSWORD` environment variables.
+
+So a clean clone will not assemble until you either create a debug keystore or stop pointing the debug build at one.
+
+Option A, create the debug keystore (one line, from the project root):
+
+```bash
+keytool -genkeypair -v -keystore debug.keystore -alias androiddebugkey \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -storepass android -keypass android \
+  -dname "CN=Android Debug,O=Android,C=US"
+```
+
+Option B, let Gradle use the standard one: comment out the `signingConfig = signingConfigs.getByName("debugConfig")` line in the `debug` build type and delete the `debugConfig` block. Gradle then falls back to `~/.android/debug.keystore`, which Studio creates on first build.
+
+For a release build you also need a real upload keystore and the two environment variables:
+
+```bash
+export STORE_PASSWORD=...
+export KEY_PASSWORD=...
+./gradlew :app:assembleRelease
+```
+
+**Build and install.**
+
+```bash
+./gradlew :app:assembleDebug
+./gradlew :app:installDebug
+```
+
+Or open the project in Android Studio and press Run. `minSdk` is 24, so any API 24 or newer emulator or device works; the tests are pinned to API 36.
+
+**No API keys.** The Secrets plugin is applied and reads `.env`, falling back to `.env.example`, which contains only a commented-out `GEMINI_API_KEY` placeholder. Nothing in the app calls Gemini or any other service, so nothing needs to be filled in.
+
+**Trying the SMS screen on an emulator.** Either paste a message into the text box on the Bank SMS screen, or push one in from the host:
+
+```bash
+adb emu sms send HDFCBK "Rs.450.00 debited from A/c XX4102 on 24-OCT to SWIGGY. Avl bal Rs.42,100."
+```
+
+The SMS permission must be granted for the receiver to fire.
+
+## Tests
+
+```bash
+./gradlew :app:testDebugUnitTest      # host tests, including the Robolectric ones
+./gradlew :app:connectedDebugAndroidTest   # one instrumented smoke test, needs a device
+```
+
+The first Robolectric run downloads its Android runtime jars, so it needs network access once.
+
+Six test classes, 19 tests:
+
+| File | What it covers |
+| --- | --- |
+| `NaiveBayesClassifierTest.kt` | 8 tests: four classification cases and four parser cases (amount, merchant, account mask, income vs expense) |
+| `LocalRoomRepositoryTest.kt` | 3 tests: insert/observe/backup/clear/restore round trip against an in-memory Room database, first-run seeding not repeating, SMS log insert |
+| `LocalBackupManagerTest.kt` | 4 tests: backup and restore preserving every field, missing backup returning null, multiple snapshots sorted newest first, export/import round trip |
+| `ExpenseJarTest.kt` | 2 tests: the jar's ball-generation maths (at least one ball per category, total count honoured, ordering by size) |
+| `ExampleUnitTest.kt` | template leftover, `2 + 2 = 4` |
+| `ExampleRobolectricTest.kt` | template leftover, reads `app_name` from resources |
+
+What these tests do **not** do is measure accuracy on messages the model has not seen. The classification cases are close paraphrases of the seeded training sentences, and the parser cases are the app's own demo templates, so they show the plumbing works rather than that the classifier generalises. An evaluation set with a confusion matrix is the next thing this project needs, and it is written up in `CODE-FIXES.md`.
+
+## Known limitations
+
+- **Accuracy is not measured.** The only evidence is the eight demo templates, seven of which classify as expected. There is no held-out evaluation set and no confusion matrix yet.
+- **Digit fragments pollute the bag of words.** `₹2,499.00` becomes `499` and `00`, and those tokens can outvote the merchant name. This is the cause of the one failing demo case.
+- **The reported confidence is clamped.** It never shows below 45%, so a genuinely uncertain prediction looks more certain than it is.
+- **Incoming SMS are added automatically.** The receiver parses every incoming message and, when it finds an amount and the confidence clears 70%, writes it straight into the ledger. The in-app flow has an Approve button; the receiver does not. This is the most important thing to fix.
+- **Corrections do not survive a restart.** When you override a suggested category, the classifier trains on it in memory. The counts are re-seeded on every launch, so the model forgets.
+- **If OCR fails, a placeholder receipt is parsed** (a synthetic `STORE PURCHASE ₹250`) instead of showing an error, which can look like a real result.
+- **The database has no migrations.** It is version 1 with `exportSchema = false`, so any schema change needs a migration path or a wipe.
+- **The first-run sample data is real rows.** Seven demo transactions are inserted on first launch (once, tracked in SharedPreferences) so the dashboard is not empty. They have to be deleted by hand.
+- **One screen at a time in memory.** Screen switching is a `when` on an enum, not a nav graph, so back-stack behaviour is a single BackHandler that returns to the dashboard.
+
+## Team
+
+<!-- TODO: fill in names, roll numbers and who did what. Example: -->
+
+| Name | Role |
+| --- | --- |
+| Gopi Nadh | Android app, SMS parsing and classification, receipt OCR, testing |
+| <!-- TODO --> | <!-- TODO --> |
+| <!-- TODO --> | <!-- TODO --> |
+
+<!-- TODO: add guide name and institution if your college expects it on the project README. -->
