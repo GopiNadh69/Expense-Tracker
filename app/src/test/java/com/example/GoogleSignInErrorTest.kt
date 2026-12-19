@@ -3,6 +3,7 @@ package com.example
 import com.example.auth.GoogleSignInError
 import com.example.auth.GoogleSignInFailure
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -33,13 +34,31 @@ class GoogleSignInErrorTest {
     }
 
     @Test
-    fun `no google account on the phone is its own case`() {
+    fun `no credential is reported as Google offering nothing, never as no account on the phone`() {
         val problem = GoogleSignInError.classify(
             "NoCredentialException",
             "No credential available on this device"
         )
-        assertEquals(GoogleSignInFailure.NO_GOOGLE_ACCOUNT, problem.failure)
-        assertTrue(problem.message.contains("no Google account", ignoreCase = true))
+        assertEquals(GoogleSignInFailure.NO_CREDENTIAL, problem.failure)
+        assertTrue(problem.message.contains("did not offer an account"))
+        assertFalse(problem.message.contains("There is no Google account"))
+        assertTrue(problem.message.contains("Raw:"))
+    }
+
+    @Test
+    fun `no credential asks Google once more with every account on the phone`() {
+        val problem = GoogleSignInError.classify("NoCredentialException", "No credential available")
+        assertTrue(GoogleSignInError.shouldRetryWithAllAccounts(problem))
+        assertFalse(
+            GoogleSignInError.shouldRetryWithAllAccounts(
+                GoogleSignInError.classify("GetCredentialCancellationException", "cancelled")
+            )
+        )
+        assertFalse(
+            GoogleSignInError.shouldRetryWithAllAccounts(
+                GoogleSignInError.classify("GetCredentialUnknownException", "ApiException: 10: x")
+            )
+        )
     }
 
     @Test

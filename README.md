@@ -1,18 +1,10 @@
 # Expense Tracker
 
-An Android app that keeps a personal expense ledger on the phone itself. It reads bank SMS messages and photos of receipts, works out what each one was, puts it in a category, and records it. Everything lives in a local SQLite database. There is no account, no server, and the app does not request the internet permission.
+An Android app that keeps a personal expense ledger on the phone itself. It reads bank SMS messages and photos of receipts, works out what each one was, puts it in a category, and records it. Everything lives in a local SQLite database. There is no server of its own and nothing is uploaded anywhere. Signing in with Google is optional and can be ignored completely; that sign-in is the only reason the app declares the internet permission.
 
 This is my final year B.Tech (Data Science) team project, 2027.
 
-**Screenshots**
-
-<!-- TODO: replace these with real screenshots. Suggested files: docs/screenshots/dashboard.png, sms.png, ocr.png, expenses.png -->
-
-| Dashboard | Bank SMS | Receipt OCR |
-| --- | --- | --- |
-| ![Dashboard](docs/screenshots/dashboard.png) | ![Bank SMS](docs/screenshots/sms.png) | ![Receipt OCR](docs/screenshots/ocr.png) |
-
-<!-- TODO: add a short GIF of the expense jar here if you record one: docs/screenshots/jar.gif -->
+**Screenshots.** Not in the repository yet. The three that will go here are the dashboard with the expense jar, the Bank SMS screen and the receipt screen; until they exist this section says so rather than linking to files that are not there.
 
 ## What it does
 
@@ -20,9 +12,10 @@ This is my final year B.Tech (Data Science) team project, 2027.
 - **Bank SMS.** Paste a bank message or receive one, and the app pulls out the amount, the merchant, the last four digits of the card or account, and whether it is money in or money out. It then predicts a category with a multinomial Naive Bayes classifier written in Kotlin, and shows the maths behind the prediction.
 - **Receipt OCR.** Pick a photo of a receipt. Google's ML Kit reads the text on the device, and a parser pulls out merchant, date, total, tax and line items, then classifies the purchase.
 - **Dashboard.** Totals for a day, week, month, year or all time, with previous and next period navigation, a category breakdown, and an interactive glass jar that fills with balls sized by category spend.
+- **Optional account.** Sign in with Google on the Account screen, set a local passphrase, or neither. Nothing is gated behind it: the app opens straight into the dashboard, and "Continue Without an Account" is one tap away. Neither option encrypts the ledger.
 - **Backup and restore.** JSON snapshots written to app storage, a "clear everything but back it up first" flow, export and import through the system file picker, and sharing a backup file through the share sheet.
 
-## The four screens
+## The five screens
 
 **Dashboard.** Three summary cards (Spent, Income, Net), a timeframe selector across the top, a category breakdown, the expense jar, and the transaction list for the selected period. A floating button opens the add sheet.
 
@@ -32,7 +25,9 @@ The jar is drawn entirely with Compose `Canvas`: a glass body, a falling-ball ph
 
 **Bank SMS.** An SMS permission card, eight preset bank message templates, a free text box, an "Analyze with Naive Bayes" button, the result card (category, confidence, amount, merchant, type, account mask), an "Approve & Add to Expense Ledger" button, a collapsible maths panel, and the last five detected messages.
 
-**Receipt OCR.** A photo picker, four sample receipts that are drawn as bitmaps in code so the screen works on an emulator with no camera or gallery, the parsed fields, a toggle for the raw OCR text, and a save button.
+**Receipt OCR.** A camera capture button beside the photo picker, both going through the same extraction, four sample receipts that are drawn as bitmaps in code so the screen works on an emulator with no camera or gallery, the parsed fields, a toggle for the raw OCR text, and a save button. If the camera permission is refused, or no camera app answers, the screen says so and points at the picker instead.
+
+**Account.** The optional sign-in. Sign in with Google through Credential Manager, which shows Google's own account picker; once signed in the card shows the name and address you picked, with a Sign out that returns to the signed-out state. A quiet "Use a local passphrase instead" link switches to the local passphrase, which can be set, checked or reset. "Continue Without an Account" sits at the bottom of the screen, and a line on the screen says plainly that none of this encrypts the expenses.
 
 ## Tech stack
 
@@ -43,12 +38,13 @@ The jar is drawn entirely with Compose `Canvas`: a glass body, a falling-ball ph
 | State | `AndroidViewModel` + `StateFlow` + `collectAsStateWithLifecycle` |
 | Local storage | Room 2.7.0 (SQLite) with KSP, plus JSON files for backups |
 | OCR | ML Kit Text Recognition 16.0.1 (Latin, on device) |
+| Sign-in | Credential Manager 1.3.0 with the Google ID library 1.1.1 (optional, public client ID, no secret in the build) |
 | Async | Kotlin coroutines |
 | Build | Gradle 9.3.1 (wrapper), Android Gradle Plugin 9.1.1, Kotlin Compose plugin, KSP, Secrets plugin |
 | SDK levels | minSdk 24, compileSdk 36, targetSdk 36 |
 | Tests | JUnit 4, Robolectric 4.16.1, coroutines-test, Compose UI test (androidTest) |
 
-The only third-party runtime dependency is ML Kit. No networking library, no analytics, no crash reporting.
+The third-party runtime dependencies are ML Kit, Credential Manager and the Google ID library. There is no networking library, no analytics and no crash reporting.
 
 ## Architecture
 
@@ -72,10 +68,11 @@ app/src/main/java/com/example/
 │   ├── NaiveBayesClassifier.kt  tokeniser, seeded training data, classify() with full explanation
 │   ├── BankSmsParser.kt         regex layer for amount / merchant / account mask / income, plus templates
 │   └── ReceiptOcrParser.kt      ML Kit wrapper, receipt text parser, sample receipt bitmaps
+├── auth/                        optional account: PBKDF2 passphrase, Google sign-in, account store
 ├── sms/SmsReceiver.kt           BroadcastReceiver for incoming SMS
 ├── viewmodel/ExpenseViewModel.kt  UI state, period filtering, totals, pie slices, all mutations
 └── ui/
-    ├── screens/                 Dashboard, Expenses, SmsDetector, ReceiptScanner
+    ├── screens/                 Dashboard, Expenses, SmsDetector, ReceiptScanner, LocalAccount
     ├── components/              add/edit sheet, expense card, jar, timeframe selector, backup dialogs
     └── theme/                   colours, type, theme
 ```
@@ -109,6 +106,10 @@ app/src/main/java/com/example/
 Export and import go through the Storage Access Framework, so the app never asks for storage permission, and sharing uses a `FileProvider` with a single `files-path` for `backups/`.
 
 ## How the SMS classification works
+
+The parser is pinned by `BankSmsFormatsTest`: 26 message formats covering HDFC, SBI, ICICI, Axis, Kotak, IDFC First, PhonePe, Google Pay and Paytm, debit and credit, plus the shapes that used to break it, such as lakh grouping, a balance printed before the amount, a missing currency symbol, a DLT sender suffix like `-HDFCBK`, an OTP and a promo that carry no amount at all. Those cases are assertions rather than a demo, so a regression in any of them fails the build.
+
+Detection needs the SMS permission granted. The Bank SMS screen says which of three states the permission is in (granted, never asked, or blocked by Android) and offers a Settings shortcut for the blocked case, because Android stops showing the dialog after a refusal.
 
 There are two layers. A regex layer pulls out the fields that must be exact, and the Naive Bayes classifier decides the category from the words. Keeping them separate matters: a classifier should not be guessing amounts, and a regex should not be guessing meaning.
 
@@ -200,7 +201,7 @@ The classifier only sees the full message text, including the parts the regex la
 
 ## Receipt OCR
 
-1. A photo arrives as a bitmap (from the picker) or a file `Uri`, wrapped in an ML Kit `InputImage`.
+1. A photo arrives as a bitmap (from the picker) or a file `Uri` written by the camera app, wrapped in an ML Kit `InputImage`.
 2. `TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)` runs on device and returns the raw text.
 3. `parseExtractedText()` works line by line:
    - **Merchant**: the first plausible line in the top five that is 3 to 40 characters, not a header word (`receipt`, `tax invoice`, `welcome`, `thank you` and similar), and not purely digits and punctuation.
@@ -241,7 +242,7 @@ export KEY_PASSWORD=...
 
 Or open the project in Android Studio and press Run. `minSdk` is 24, so any API 24 or newer emulator or device works; the tests are pinned to API 36.
 
-**No API keys.** The Secrets plugin is applied and reads `.env`, falling back to `.env.example`, which is an empty template. Nothing in the app calls Gemini or any other external service, so no key needs to be filled in.
+**No secrets.** The Secrets plugin is applied and reads `.env`, falling back to `.env.example`, which is an empty template. Google sign-in uses a public client ID that ships in the source, which is how every app using Google sign-in works; there is no key or secret to fill in.
 
 **Trying the SMS screen on an emulator.** Either paste a message into the text box on the Bank SMS screen, or push one in from the host:
 
@@ -260,7 +261,7 @@ The SMS permission must be granted for the receiver to fire.
 
 The first Robolectric run downloads its Android runtime jars, so it needs network access once.
 
-Seven test classes, 20 tests:
+Ten test classes, 39 tests:
 
 | File | What it covers |
 | --- | --- |
@@ -268,11 +269,14 @@ Seven test classes, 20 tests:
 | `LocalRoomRepositoryTest.kt` | 3 tests: insert/observe/backup/clear/restore round trip against an in-memory Room database, first-run seeding not repeating, SMS log insert |
 | `LocalBackupManagerTest.kt` | 4 tests: backup and restore preserving every field, missing backup returning null, multiple snapshots sorted newest first, export/import round trip |
 | `ExpenseJarTest.kt` | 2 tests: the jar's ball-generation maths (at least one ball per category, total count honoured, ordering by size) |
-| `ExampleUnitTest.kt` | template leftover, `2 + 2 = 4` |
-| `ExampleRobolectricTest.kt` | template leftover, reads `app_name` from resources |
+| `BankSmsFormatsTest.kt` | 2 tests: 26 real Indian bank and UPI message formats parsed end to end, and the DLT sender forms the receiver accepts |
+| `LocalCredentialTest.kt` | 9 tests: the local passphrase record, its salt, its scheme and iteration count, and the ways a wrong or damaged record is refused |
+| `GoogleSignInErrorTest.kt` | 8 tests: every Google sign-in failure mapped to a true sentence, including cancel, no credential, missing Play Services, network and code 10 |
+| `ExampleUnitTest.kt` | smoke test, `2 + 2 = 4` |
+| `ExampleRobolectricTest.kt` | smoke test, reads `app_name` from resources |
 | `BankSmsClassifierEvalTest.kt` | 1 test: the held-out evaluation below, printing a confusion matrix and per-category precision and recall |
 
-The first six classes show the plumbing works: the classification cases are close paraphrases of the seeded sentences, and the parser cases are the app's own demo templates. The seventh is the one that measures accuracy on messages the model has not seen.
+Most of these pin behaviour rather than measure quality: the classification cases are close paraphrases of the seeded sentences, and the parser cases are the app's own demo templates. `BankSmsClassifierEvalTest` is the one that measures accuracy on messages the model has not seen, and `BankSmsFormatsTest` is the one that fails if a real bank format stops parsing.
 
 ### Evaluation on held-out SMS
 
@@ -317,11 +321,11 @@ The labels are hand-written and the set is small, so read 85% as an indication r
 - **If OCR fails, a placeholder receipt is parsed** (a synthetic `STORE PURCHASE ₹250`) instead of showing an error, which can look like a real result.
 - **The database has no migrations.** It is version 1 with `exportSchema = false`, so any schema change needs a migration path or a wipe.
 - **The first-run sample data is real rows.** Seven demo transactions are inserted on first launch (once, tracked in SharedPreferences) so the dashboard is not empty. They have to be deleted by hand.
+- **Sign-in is not verified end to end.** The Google sign-in code compiles, its failure paths are unit tested, and the build is signed with the key registered in the Google Cloud project, but a real sign-in round trip has only been tried once and did not get as far as the account picker.
+- **The optional login does not encrypt anything.** The ledger file is readable by anything that can read the app's files, with or without a passphrase or a Google account.
 - **One screen at a time in memory.** Screen switching is a `when` on an enum, not a nav graph, so back-stack behaviour is a single BackHandler that returns to the dashboard.
 
 ## Team
-
-<!-- TODO: fill in names, roll numbers and who did what. Example: -->
 
 | Name | Role |
 | --- | --- |
@@ -329,5 +333,3 @@ The labels are hand-written and the set is small, so read 85% as an indication r
 | Gopi Nadh | Android app|
 | Tulasi Lakshmi | Receipt OCR |
 | Syamala | Testing   |
-
-<!-- TODO: add guide name and institution if your college expects it on the project README. -->
