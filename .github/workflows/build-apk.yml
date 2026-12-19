@@ -33,16 +33,21 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Run the SMS format audit test
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.SmsFormatAuditTest" --stacktrace || true
-
-      - name: Print the audit results
-        run: |
-          for f in app/build/test-results/testDebugUnitTest/*.xml; do
-            echo "=== $f"
-            cat "$f"
-          done
-
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
 
+      - name: Upload the APK as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Create a release with the APK attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" app/build/outputs/apk/debug/*.apk \
+            --title "Build ${{ github.run_number }}" \
+            --notes "Debug APK built from ${{ github.sha }} by GitHub Actions."
