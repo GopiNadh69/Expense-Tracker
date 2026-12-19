@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,12 +36,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.example.ml.displayConfidence
 import com.example.ml.ParsedReceipt
 import com.example.ml.ReceiptOcrParser
 import com.example.ml.SampleReceiptPreset
 import com.example.viewmodel.ExpenseViewModel
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -72,6 +81,66 @@ fun ReceiptScannerScreen(
                 }
                 isScanning = false
             }
+        }
+    }
+
+    // Camera capture: the camera app writes into a temp file in our cache directory, which is
+    // handed over as a content Uri through the FileProvider declared in the manifest.
+    var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCaptureFile by remember { mutableStateOf<File?>(null) }
+    var cameraMessage by remember { mutableStateOf<String?>(null) }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { captured ->
+        val uri = pendingCaptureUri
+        val file = pendingCaptureFile
+        pendingCaptureUri = null
+        pendingCaptureFile = null
+        if (captured && uri != null) {
+            scope.launch {
+                isScanning = true
+                saveSuccessMessage = null
+                scanErrorMessage = null
+                try {
+                    // Same extraction as a picked photo, so the review step below is identical.
+                    val result = viewModel.receiptOcrParser.parseImageUri(context, uri)
+                    parsedReceipt = result
+                    if (result == null) {
+                        scanErrorMessage = "That photo could not be read. Try again with more light, or add the expense by hand."
+                    }
+                } finally {
+                    // The capture has been read into memory by now; drop the temp file either way.
+                    deleteReceiptCapture(file)
+                    isScanning = false
+                }
+            }
+        } else {
+            // Cancelled, or the camera app failed to write: remove the empty file it left behind.
+            deleteReceiptCapture(file)
+        }
+    }
+
+    val startCameraCapture: () -> Unit = {
+        val file = newReceiptCaptureFile(context)
+        if (file == null) {
+            cameraMessage = "The camera could not be started. Try Choose Photo instead."
+        } else {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            pendingCaptureFile = file
+            pendingCaptureUri = uri
+            cameraMessage = null
+            cameraLauncher.launch(uri)
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startCameraCapture()
+        } else {
+            cameraMessage = "Camera permission was denied. Allow it in Settings, or use Choose Photo."
         }
     }
 
@@ -115,15 +184,13 @@ fun ReceiptScannerScreen(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
                 )
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(14.dp)
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -154,17 +221,53 @@ fun ReceiptScannerScreen(
                         }
                     }
 
-                    Button(
-                        onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        shape = RoundedCornerShape(10.dp)
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(imageVector = Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Choose Photo")
+                        Button(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(imageVector = Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Choose Photo")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                cameraMessage = null
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                    startCameraCapture()
+                                } else {
+                                    // Asked at the point of use, the first time he taps Scan.
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(imageVector = Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Scan Receipt")
+                        }
+                    }
+
+                    val cameraNotice = cameraMessage
+                    if (cameraNotice != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = cameraNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -435,5 +538,27 @@ fun ReceiptScannerScreen(
                 }
             }
         }
+    }
+}
+
+/**
+ * Creates an empty file in the app's cache directory for the camera app to write a capture into.
+ * Returns null when the directory cannot be made, so the caller can show a message instead of
+ * crashing.
+ */
+private fun newReceiptCaptureFile(context: Context): File? {
+    return try {
+        val directory = File(context.cacheDir, "receipt-captures")
+        if (!directory.exists() && !directory.mkdirs()) return null
+        File.createTempFile("receipt-", ".jpg", directory)
+    } catch (_: IOException) {
+        null
+    }
+}
+
+/** Deletes a capture once it has been read, so temp photos do not pile up in the cache. */
+private fun deleteReceiptCapture(file: File?) {
+    if (file != null && file.exists()) {
+        file.delete()
     }
 }
