@@ -217,23 +217,12 @@ The four sample receipts are drawn into bitmaps at runtime (`createSampleReceipt
 
 **You need:** Android Studio recent enough for AGP 9.1 (the wrapper pins Gradle 9.3.1), a JDK 17 or newer (Studio's bundled one is fine), and Android SDK platform 36 with build tools installed.
 
-**The keystore step.** `app/build.gradle.kts` wires both build types to keystores that are deliberately not in the repository:
+**The keystore step.** `app/build.gradle.kts` wires both build types to keystores:
 
-- `debug` uses `debug.keystore` at the project root, which is in `.gitignore`.
-- `release` uses `my-upload-key.jks` at the project root, with the passwords read from `STORE_PASSWORD` and `KEY_PASSWORD` environment variables.
+- `debug` uses `debug.keystore` at the project root. That file **is committed to the repository on purpose.** Every build, on a laptop or in CI, then signs with the same key, which means a new APK installs over an older one instead of demanding an uninstall, and anything that depends on the signing fingerprint (Google sign-in, for example) keeps working across builds. It is a debug-only key: alias `androiddebugkey`, store and key password `android`, self-signed `CN=Android Debug`. Never use it for a release, and never treat it as a secret, because it is not one.
+- `release` uses `my-upload-key.jks` at the project root, with the passwords read from `STORE_PASSWORD` and `KEY_PASSWORD` environment variables. That file is not in the repository and should stay that way.
 
-So a clean clone will not assemble until you either create a debug keystore or stop pointing the debug build at one.
-
-Option A, create the debug keystore (one line, from the project root):
-
-```bash
-keytool -genkeypair -v -keystore debug.keystore -alias androiddebugkey \
-  -keyalg RSA -keysize 2048 -validity 10000 \
-  -storepass android -keypass android \
-  -dname "CN=Android Debug,O=Android,C=US"
-```
-
-Option B, let Gradle use the standard one: comment out the `signingConfig = signingConfigs.getByName("debugConfig")` line in the `debug` build type and delete the `debugConfig` block. Gradle then falls back to `~/.android/debug.keystore`, which Studio creates on first build.
+So a clean clone assembles with no keystore work at all. If you ever regenerate `debug.keystore`, every installed build signed by the old one has to be uninstalled once before the new key will install over it.
 
 For a release build you also need a real upload keystore and the two environment variables:
 
