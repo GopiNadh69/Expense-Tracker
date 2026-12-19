@@ -54,6 +54,9 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
         Pattern.CASE_INSENSITIVE
     )
 
+    // Account mask: ending 4012, A/c XX8921, acct *1234
+    private val accountPattern = Pattern.compile("""(?:ending|a/c|acct|card)\s*(?:no\.?)?\s*([xX\*]*[0-9]{4})""", Pattern.CASE_INSENSITIVE)
+
     fun parse(smsText: String): ParsedBankMessage {
         val cleanText = smsText.trim()
 
