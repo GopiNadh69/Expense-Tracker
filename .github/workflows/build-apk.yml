@@ -26,13 +26,10 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Create the debug keystore the build expects
-        run: |
-          keytool -genkeypair -v -keystore debug.keystore \
-            -storepass android -alias androiddebugkey -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-
+      # debug.keystore is committed at the repository root on purpose: every build then signs with
+      # the same key, so a new APK installs over an older one and anything that depends on the
+      # signing fingerprint (Google sign-in, for one) keeps working across builds. It is a
+      # debug-only key with the standard "android" password; a real release build uses a secret.
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
 
