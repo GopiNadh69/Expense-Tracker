@@ -27,7 +27,8 @@ class SmsReceiver : BroadcastReceiver() {
             }
 
             val body = fullBody.toString()
-            Log.d("SmsReceiver", "Received SMS from $sender: $body")
+            // The body is never logged: it carries amounts, merchants and the card last four.
+            Log.d("SmsReceiver", "Received SMS from $sender (${body.length} characters)")
 
             // Only bank alerts are considered. Anything from an unknown sender is dropped before
             // parsing, so personal texts, OTPs and spam never reach the SMS log or the ledger.
