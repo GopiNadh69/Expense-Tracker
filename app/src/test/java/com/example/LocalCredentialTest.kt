@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The optional local login keeps a salted hash on the phone, never the passphrase itself.
+ * The optional local login keeps a PBKDF2 record on the phone, never the passphrase itself.
  * These tests pin that behaviour without needing an emulator.
  */
 class LocalCredentialTest {
@@ -21,42 +21,63 @@ class LocalCredentialTest {
     }
 
     @Test
-    fun `hash is never the passphrase`() {
-        val salt = LocalCredential.newSalt()
-        val hash = LocalCredential.hash("budget-1234", salt)
-        assertNotEquals("budget-1234", hash)
-        assertFalse(hash.contains("budget"))
-        assertEquals(64, hash.length)
+    fun `record is never the passphrase`() {
+        val record = LocalCredential.newRecord("budget-1234")
+        assertNotEquals("budget-1234", record)
+        assertFalse(record.contains("budget"))
+        assertEquals(5, record.split(":").size)
     }
 
     @Test
-    fun `same passphrase hashes differently under different salts`() {
-        val first = LocalCredential.hash("budget-1234", LocalCredential.newSalt())
-        val second = LocalCredential.hash("budget-1234", LocalCredential.newSalt())
+    fun `record carries its scheme and iteration count`() {
+        val record = LocalCredential.newRecord("budget-1234")
+        assertEquals(LocalCredential.SCHEME, LocalCredential.schemeOf(record))
+        assertEquals(LocalCredential.ITERATIONS, LocalCredential.iterationsOf(record))
+        assertTrue(record.startsWith("pbkdf2-hmac-sha256:1:600000:"))
+    }
+
+    @Test
+    fun `two records for the same passphrase differ`() {
+        val first = LocalCredential.newRecord("budget-1234")
+        val second = LocalCredential.newRecord("budget-1234")
         assertNotEquals(first, second)
+        assertTrue(LocalCredential.verify("budget-1234", first))
+        assertTrue(LocalCredential.verify("budget-1234", second))
     }
 
     @Test
     fun `the right passphrase verifies and a wrong one does not`() {
-        val salt = LocalCredential.newSalt()
-        val hash = LocalCredential.hash("budget-1234", salt)
-        assertTrue(LocalCredential.verify("budget-1234", salt, hash))
-        assertFalse(LocalCredential.verify("budget-1235", salt, hash))
-        assertFalse(LocalCredential.verify("", salt, hash))
+        val record = LocalCredential.newRecord("budget-1234")
+        assertTrue(LocalCredential.verify("budget-1234", record))
+        assertFalse(LocalCredential.verify("budget-1235", record))
+        assertFalse(LocalCredential.verify("", record))
     }
 
     @Test
     fun `surrounding spaces are ignored but inner ones are not`() {
-        val salt = LocalCredential.newSalt()
-        val hash = LocalCredential.hash("budget-1234", salt)
-        assertTrue(LocalCredential.verify("  budget-1234  ", salt, hash))
-        assertFalse(LocalCredential.verify("budget 1234", salt, hash))
+        val record = LocalCredential.newRecord("budget-1234")
+        assertTrue(LocalCredential.verify("  budget-1234  ", record))
+        assertFalse(LocalCredential.verify("budget 1234", record))
     }
 
     @Test
-    fun `an empty stored hash never verifies`() {
-        assertFalse(LocalCredential.verify("budget-1234", LocalCredential.newSalt(), ""))
-        assertFalse(LocalCredential.verify("budget-1234", "", "abc"))
+    fun `a damaged or empty record never verifies`() {
+        val record = LocalCredential.newRecord("budget-1234")
+        assertFalse(LocalCredential.verify("budget-1234", ""))
+        assertFalse(LocalCredential.verify("budget-1234", "nonsense"))
+        assertFalse(LocalCredential.verify("budget-1234", record.replace("pbkdf2-hmac-sha256", "sha256")))
+        assertFalse(LocalCredential.verify("budget-1234", record.substringBeforeLast(":")))
+    }
+
+    @Test
+    fun `a changed iteration count or salt does not verify`() {
+        val record = LocalCredential.newRecord("budget-1234")
+        val parts = record.split(":").toMutableList()
+        parts[2] = "1000"
+        assertFalse(LocalCredential.verify("budget-1234", parts.joinToString(":")))
+        parts[2] = LocalCredential.ITERATIONS.toString()
+        parts[3] = LocalCredential.newSalt()
+        assertFalse(LocalCredential.verify("budget-1234", parts.joinToString(":")))
     }
 
     @Test
