@@ -38,7 +38,7 @@ object LocalCredential {
     private const val SALT_BYTES = 16
     private const val KEY_BITS = 256
     private const val FIELDS = 5
-    private const char SEPARATOR = ':'
+    private const val SEPARATOR = ':'
     private const val HEX = "0123456789abcdef"
 
     fun isUsable(passphrase: String): Boolean = passphrase.trim().length >= MIN_LENGTH
