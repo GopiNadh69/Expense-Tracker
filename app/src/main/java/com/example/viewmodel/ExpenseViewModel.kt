@@ -17,7 +17,7 @@ import com.example.model.Expense
 import com.example.model.ExpenseCategory
 import com.example.model.SmsMessageLog
 import com.example.model.Timeframe
-import com.example.ui.components.PieSliceData
+import com.example.model.PieSliceData
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

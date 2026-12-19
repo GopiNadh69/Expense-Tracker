@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ml.displayConfidence
 import com.example.ml.ParsedReceipt
 import com.example.ml.ReceiptOcrParser
 import com.example.ml.SampleReceiptPreset
@@ -341,7 +342,7 @@ fun ReceiptScannerScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Naive Bayes Confidence: ${(receipt.confidence * 100).toInt()}%",
+                                        text = "Naive Bayes Confidence: ${(displayConfidence(receipt.confidence) * 100).toInt()}%",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = receipt.predictedCategory.color
                                     )

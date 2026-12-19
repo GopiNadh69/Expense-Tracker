@@ -15,6 +15,13 @@ data class TokenEvidence(
     val isTopFeature: Boolean = false
 )
 
+/**
+ * The floor and cap the UI applies when it prints a confidence as a percentage. It lives here so
+ * the model can return the probability it actually computed, while the screen still shows a
+ * number that is not alarming to read.
+ */
+fun displayConfidence(probability: Double): Double = (probability * 100.0).coerceIn(45.0, 99.5) / 100.0
+
 data class ClassificationExplanation(
     val predictedCategory: ExpenseCategory,
     val confidence: Double,
@@ -306,7 +313,7 @@ class NaiveBayesClassifier(private val stateFile: File? = null) {
 
         return ClassificationExplanation(
             predictedCategory = bestCategory,
-            confidence = (bestConfidence * 100.0).coerceIn(45.0, 99.5) / 100.0,
+            confidence = bestConfidence,
             categoryProbabilities = normalizedProbabilities,
             topTokens = topTokens.take(5),
             priorProbability = prior,
