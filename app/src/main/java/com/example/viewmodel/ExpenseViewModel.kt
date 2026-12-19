@@ -113,7 +113,11 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             repository.observeSmsLogs()
-                .catch { /* ignore */ }
+                .catch { error ->
+                    _uiState.update {
+                        it.copy(errorMessage = "Could not read the SMS history: ${error.localizedMessage}")
+                    }
+                }
                 .collect { logs ->
                     _uiState.update { it.copy(smsLogs = logs) }
                 }
@@ -214,8 +218,14 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     /**
      * Explicitly backs up all current transactions to the phone's internal storage.
      */
-    fun backupToPhone(): BackupFileSummary {
+    fun backupToPhone(): BackupFileSummary? {
         val summary = backupManager.saveBackup(_uiState.value.allExpenses, isAutoBackup = false)
+        if (summary == null) {
+            _uiState.update {
+                it.copy(statusNotification = "Backup failed: the phone storage could not be written.")
+            }
+            return null
+        }
         refreshBackupSummaries()
         _uiState.update {
             it.copy(
@@ -237,8 +247,15 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         val currentList = _uiState.value.allExpenses
         _uiState.update { it.copy(isBackingUpOrRestoring = true) }
 
-        // Step 1: Automatically save all transactions to phone storage first!
+        // Step 1: Automatically save all transactions to phone storage first. If that write
+        // fails, stop: clearing without a backup would lose everything.
         val autoBackupSummary = backupManager.saveBackup(currentList, isAutoBackup = true)
+        if (autoBackupSummary == null) {
+            val msg = "Could not write a backup to phone storage, so nothing was cleared."
+            _uiState.update { it.copy(isBackingUpOrRestoring = false, errorMessage = msg) }
+            onError(msg)
+            return
+        }
         refreshBackupSummaries()
 
         viewModelScope.launch {
@@ -419,8 +436,14 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun prepareShareableBackupFile(): java.io.File {
+    fun prepareShareableBackupFile(): java.io.File? {
         val file = backupManager.prepareShareableBackupFile(_uiState.value.allExpenses)
+        if (file == null) {
+            _uiState.update {
+                it.copy(statusNotification = "Could not prepare the backup file for sharing.")
+            }
+            return null
+        }
         refreshBackupSummaries()
         return file
     }
@@ -457,8 +480,15 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
      * Approves and records a parsed SMS directly into the local expense ledger.
      */
     fun recordParsedSmsAsExpense(parsed: ParsedBankMessage) {
+        val parsedAmount = parsed.amount
+        if (parsedAmount == null || parsedAmount <= 0.0) {
+            _uiState.update {
+                it.copy(errorMessage = "That SMS has no amount, so it cannot be added to the ledger.")
+            }
+            return
+        }
         val expense = Expense(
-            amount = parsed.amount ?: 0.0,
+            amount = parsedAmount,
             category = parsed.predictedCategory.displayName,
             merchant = parsed.merchant ?: "Unknown Merchant",
             type = parsed.type,

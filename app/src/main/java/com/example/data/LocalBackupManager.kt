@@ -116,7 +116,7 @@ class LocalBackupManager(private val context: Context) {
      * Saves the current list of expenses and incomes to local device storage.
      * Writes to a timestamped file and updates `latest_backup.json`.
      */
-    fun saveBackup(expenses: List<Expense>, isAutoBackup: Boolean = false): BackupFileSummary {
+    fun saveBackup(expenses: List<Expense>, isAutoBackup: Boolean = false): BackupFileSummary? {
         val now = System.currentTimeMillis()
         val timeStampStr = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(now))
         val readableDate = SimpleDateFormat("MMM dd, yyyy 'at' hh:mm a", Locale.getDefault()).format(Date(now))
@@ -130,8 +130,13 @@ class LocalBackupManager(private val context: Context) {
         val targetFile = File(backupDir, fileName)
         val (jsonString, totalExpense, totalIncome) = serializeExpenses(expenses, isAutoBackup, now, readableDate)
 
-        targetFile.writeText(jsonString)
-        latestBackupFile.writeText(jsonString)
+        // A full disk or an unwritable directory must not throw out of a button click.
+        try {
+            targetFile.writeText(jsonString)
+            latestBackupFile.writeText(jsonString)
+        } catch (_: Exception) {
+            return null
+        }
 
         return BackupFileSummary(
             fileName = fileName,
@@ -148,15 +153,19 @@ class LocalBackupManager(private val context: Context) {
     /**
      * Creates/updates a clean JSON file in app's backups directory ready for Android Share Sheet / FileProvider.
      */
-    fun prepareShareableBackupFile(expenses: List<Expense>): File {
+    fun prepareShareableBackupFile(expenses: List<Expense>): File? {
         val now = System.currentTimeMillis()
         val readableDate = SimpleDateFormat("MMM dd, yyyy 'at' hh:mm a", Locale.getDefault()).format(Date(now))
         val (jsonString, _, _) = serializeExpenses(expenses, isAutoBackup = false, now = now, readableDate = readableDate)
 
         val shareFile = File(backupDir, suggestedExportFileName())
-        shareFile.writeText(jsonString)
-        latestBackupFile.writeText(jsonString)
-        return shareFile
+        return try {
+            shareFile.writeText(jsonString)
+            latestBackupFile.writeText(jsonString)
+            shareFile
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**
