@@ -49,6 +49,13 @@ class SmsReceiver : BroadcastReceiver() {
 
             CoroutineScope(Dispatchers.IO).launch {
                 try {
+                    // A promotion or an OTP can contain a debit word without any amount. Nothing
+                    // to approve means nothing worth logging, so those are dropped here rather
+                    // than filling the approval list with empty entries.
+                    if (parsed.amount == null || parsed.amount <= 0.0) {
+                        Log.d("SmsReceiver", "Ignoring bank SMS with no readable amount from $sender")
+                        return@launch
+                    }
                     // Log only. Nothing reaches the ledger until the user approves the entry from
                     // the Bank SMS screen, which writes the expense and marks this row processed.
                     repository.addSmsLog(
@@ -87,6 +94,7 @@ class SmsReceiver : BroadcastReceiver() {
             "AXISBK", "AXISBN",
             "KOTAKB", "KOTAKK", "KKBKSB",
             "IDBIBK", "IDBIB", "IDFBK",
+            "IDFCFB", "IDFCBN", "IDFCBK", "IDFCFR",
             "YESBK", "YESBNK",
             "INDUSB", "INDBK", "PNBBNK", "PNBSMS",
             "BOIIND", "CANARA", "CBINBK", "UNIONB",
@@ -107,9 +115,14 @@ class SmsReceiver : BroadcastReceiver() {
 
         fun isKnownBankSender(rawSender: String?): Boolean {
             if (rawSender.isNullOrBlank()) return false
-            val normalised = rawSender.uppercase().trim().substringAfterLast('-').trim()
-            if (normalised.isEmpty()) return false
-            return normalised in KNOWN_BANK_SENDERS
+            // A DLT sender ID arrives as "HDFCBK", "AD-HDFCBK" or, on newer networks,
+            // "AD-HDFCBK-S": an operator prefix and an optional single letter type suffix around
+            // the bank's own six character ID. Check every part rather than only the last one,
+            // which used to reduce "AD-HDFCBK-S" to "S" and drop the message.
+            val parts = rawSender.uppercase().trim().split('-', ' ', '.')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            return parts.any { it in KNOWN_BANK_SENDERS }
         }
 
         fun hasDebitOrCreditVerb(body: String): Boolean {
