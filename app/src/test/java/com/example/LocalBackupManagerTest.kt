@@ -63,7 +63,7 @@ class LocalBackupManagerTest {
         )
 
         // Save backup to phone
-        val summary = backupManager.saveBackup(testExpenses, isAutoBackup = true)
+        val summary = requireNotNull(backupManager.saveBackup(testExpenses, isAutoBackup = true)) { "Backup should be written" }
 
         assertEquals(2, summary.totalRecords)
         assertEquals(1450.50, summary.totalExpense, 0.01)
