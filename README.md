@@ -325,8 +325,8 @@ The labels are hand-written and the set is small, so read 85% as an indication r
 
 | Name | Role |
 | --- | --- |
-| Gopi Nadh | Android app|
 | Aswini | SMS parsing and classification|
+| Gopi Nadh | Android app|
 | Tulasi Lakshmi | Receipt OCR |
 | Syamala | Testing   |
 
