@@ -41,7 +41,7 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
     // beats a reference field such as "Info: BBPS", and "from" catches a credit's payer.
     private val merchantPatterns = listOf(
         Pattern.compile("""towards\s+([A-Za-z0-9&'\.\s#\-]{2,35}?)(?:\s+(?:on|via|using|ref|dated|info)|\.|,|$)""", Pattern.CASE_INSENSITIVE),
-        Pattern.compile("""(?:VPA|UPI)\s+([A-Za-z0-9&'\.\-_@]{2,40})""", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("""(?:VPA|UPI)\s*:?\s*([A-Za-z0-9&'\.\-_@]{2,40})""", Pattern.CASE_INSENSITIVE),
         Pattern.compile("""(?:NEFT|IMPS|RTGS)\s*:?\s*([A-Za-z0-9&'\.\s\-]{2,35}?)(?:\)|\.|,|$)""", Pattern.CASE_INSENSITIVE),
         Pattern.compile("""(?:at|to|for|spent on|from|paid to|sent to)\s+([A-Za-z0-9&'\.\s#\-_@]{2,35}?)(?:\s+(?:on|via|using|ref|dated|balance|avail|avl|is|was)|\.|,|$|\))""", Pattern.CASE_INSENSITIVE),
         Pattern.compile("""(?:info:?)\s+([A-Za-z0-9&'\.\-_]{2,30})""", Pattern.CASE_INSENSITIVE),
@@ -50,7 +50,7 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
 
     // Candidates that are really account or limit text rather than a shop.
     private val merchantNoise = Pattern.compile(
-        """^(?:your|a/c|acct|account|card|credit|debit|the|an?)\b""",
+        """^(?:your|a/c|acct|account|card|credit|debit|the|an?|from|to|for|via|using|ref|upi|vpa)\b""",
         Pattern.CASE_INSENSITIVE
     )
 
