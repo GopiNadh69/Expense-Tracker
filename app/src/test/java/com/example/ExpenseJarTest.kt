@@ -2,7 +2,7 @@ package com.example
 
 import androidx.compose.ui.graphics.Color
 import com.example.model.ExpenseCategory
-import com.example.ui.components.PieSliceData
+import com.example.model.PieSliceData
 import com.example.ui.components.generateJarBalls
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
