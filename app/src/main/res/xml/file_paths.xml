@@ -3,4 +3,7 @@
     <files-path
         name="backups"
         path="backups/" />
+    <cache-path
+        name="receipt_captures"
+        path="receipt-captures/" />
 </paths>
