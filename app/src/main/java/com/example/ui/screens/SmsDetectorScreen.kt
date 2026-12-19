@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -31,7 +35,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.ml.BankSmsParser
 import com.example.ml.displayConfidence
 import com.example.ml.ParsedBankMessage
@@ -55,17 +62,41 @@ fun SmsDetectorScreen(
     var selectedPresetName by remember { mutableStateOf(BankSmsParser.PRESET_TEMPLATES.first().bankName) }
     var showMathInspector by remember { mutableStateOf(true) }
 
-    // SMS Permissions Check
-    var hasSmsPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
-        )
-    }
+    // SMS permission, in three honest states: granted, not asked yet, or refused by Android.
+    // Android stops showing the dialog after a denial, so "blocked" has to be its own state
+    // rather than looking like a button that does nothing.
+    val activity = context as? Activity
+    fun permissionGranted(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+
+    var hasSmsPermission by remember { mutableStateOf(permissionGranted()) }
+    var permissionRefused by remember { mutableStateOf(false) }
+
+    // Android only lets us ask again when it still wants to show the dialog; if it will not, the
+    // only way back is the app's settings screen.
+    fun permissionBlocked(): Boolean =
+        !hasSmsPermission && permissionRefused && activity?.shouldShowRequestPermissionRationale(
+            Manifest.permission.RECEIVE_SMS
+        ) != true
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { perms ->
         hasSmsPermission = perms[Manifest.permission.RECEIVE_SMS] == true
+        if (!hasSmsPermission) permissionRefused = true
+    }
+
+    // Re-read the permission whenever the screen comes back, so granting it in Settings updates
+    // the card instead of leaving a stale "Enable" button behind.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasSmsPermission = permissionGranted()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Initialize with first preset
@@ -134,31 +165,58 @@ fun SmsDetectorScreen(
                     Spacer(modifier = Modifier.width(12.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
+                        val blocked = permissionBlocked()
                         Text(
-                            text = if (hasSmsPermission) "SMS Auto-Detection Active" else "Enable SMS Detection",
+                            text = when {
+                                hasSmsPermission -> "SMS Auto-Detection Active"
+                                blocked -> "SMS Detection Is Blocked"
+                                else -> "Enable SMS Detection"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = if (hasSmsPermission)
-                                "Incoming bank notifications are automatically intercepted & classified"
-                            else "Grant SMS permission to automatically track real bank messages",
+                            text = when {
+                                hasSmsPermission ->
+                                    "Incoming bank messages are intercepted and classified on this phone"
+                                blocked ->
+                                    "Android will not show the permission dialog again. Open Settings, choose Permissions, and allow SMS."
+                                else ->
+                                    "Expense Tracker reads bank alerts to log them. It never sends or changes a message."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.outline
                         )
+                        if (!hasSmsPermission && permissionRefused && !blocked) {
+                            Text(
+                                text = "Permission was refused. Tap Enable to ask again.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
 
                     if (!hasSmsPermission) {
                         Button(
                             onClick = {
-                                permissionLauncher.launch(
-                                    arrayOf(Manifest.permission.RECEIVE_SMS)
-                                )
+                                if (permissionBlocked()) {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.fromParts("package", context.packageName, null)
+                                        )
+                                    )
+                                } else {
+                                    permissionLauncher.launch(arrayOf(Manifest.permission.RECEIVE_SMS))
+                                }
                             },
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text("Enable", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                text = if (permissionBlocked()) "Settings" else "Enable",
+                                style = MaterialTheme.typography.labelSmall
+                            )
                         }
                     }
                 }
