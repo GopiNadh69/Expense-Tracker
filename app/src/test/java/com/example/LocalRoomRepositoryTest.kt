@@ -69,7 +69,7 @@ class LocalRoomRepositoryTest {
         assertEquals(2, current.size)
 
         // Backup to phone, clear all, verify empty, then restore
-        val summary = backupManager.saveBackup(current, isAutoBackup = true)
+        val summary = requireNotNull(backupManager.saveBackup(current, isAutoBackup = true)) { "Backup should be written" }
         assertEquals(2, summary.totalRecords)
 
         val clearResult = repository.clearAllExpenses()
