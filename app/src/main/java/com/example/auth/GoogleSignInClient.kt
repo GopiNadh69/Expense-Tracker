@@ -87,8 +87,16 @@ class GoogleSignInClient(private val context: Context) {
     companion object {
         private const val TAG = "GoogleSignIn"
 
-        /** Public client ID for package com.aistudio.expensetracker.nbayes, project expense-tracker-518212. */
+        /**
+         * The **Web application** client ID from project expense-tracker-518212. Credential Manager's
+         * Google ID option requires the Web client ID here: the Android client exists only to
+         * authorise this package name and signing certificate with Google, and passing its ID
+         * instead fails with a bare NoCredentialException. The Android client ID is deliberately not
+         * in the source, because the app never needs to send it anywhere.
+         *
+         * This value is public: it ships inside every build of every app that uses Google sign-in.
+         */
         const val GOOGLE_WEB_CLIENT_ID =
-            "545520090255-0109cdvihp0j1ieugfhgsc814e6k7phl.apps.googleusercontent.com"
+            "545520090255-vh0lon2v70fnb2gb1p587g8r1d6acde2.apps.googleusercontent.com"
     }
 }
