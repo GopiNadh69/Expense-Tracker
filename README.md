@@ -252,7 +252,7 @@ export KEY_PASSWORD=...
 
 Or open the project in Android Studio and press Run. `minSdk` is 24, so any API 24 or newer emulator or device works; the tests are pinned to API 36.
 
-**No API keys.** The Secrets plugin is applied and reads `.env`, falling back to `.env.example`, which contains only a commented-out `GEMINI_API_KEY` placeholder. Nothing in the app calls Gemini or any other service, so nothing needs to be filled in.
+**No API keys.** The Secrets plugin is applied and reads `.env`, falling back to `.env.example`, which is an empty template. Nothing in the app calls Gemini or any other external service, so no key needs to be filled in.
 
 **Trying the SMS screen on an emulator.** Either paste a message into the text box on the Bank SMS screen, or push one in from the host:
 
