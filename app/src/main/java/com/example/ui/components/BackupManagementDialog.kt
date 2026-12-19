@@ -199,10 +199,12 @@ fun BackupRestoreDialog(
     allBackups: List<BackupFileSummary>,
     currentRecordCount: Int,
     suggestedFileName: String,
+    suggestedCsvFileName: String,
     isProcessing: Boolean,
     onBackupNow: () -> Unit,
     onRestoreBackup: (String?) -> Unit,
     onExportToUri: (android.net.Uri) -> Unit,
+    onExportCsvToUri: (android.net.Uri) -> Unit,
     onImportFromUri: (android.net.Uri) -> Unit,
     onShareBackupFile: () -> Unit,
     onDismiss: () -> Unit
@@ -212,6 +214,14 @@ fun BackupRestoreDialog(
     ) { uri ->
         if (uri != null) {
             onExportToUri(uri)
+        }
+    }
+
+    val csvExportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            onExportCsvToUri(uri)
         }
     }
 
@@ -341,6 +351,17 @@ fun BackupRestoreDialog(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Share File", maxLines = 1)
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = { csvExportLauncher.launch(suggestedCsvFileName) },
+                        enabled = !isProcessing && currentRecordCount > 0,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("export_csv_button")
+                    ) {
+                        Text("Save Ledger as CSV (opens in Excel)", maxLines = 1)
                     }
 
                     FilledTonalButton(
