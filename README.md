@@ -326,7 +326,8 @@ The labels are hand-written and the set is small, so read 85% as an indication r
 | Name | Role |
 | --- | --- |
 | Gopi Nadh | Android app, SMS parsing and classification, receipt OCR, testing |
-| <!-- TODO --> | <!-- TODO --> |
-| <!-- TODO --> | <!-- TODO --> |
+| Aswini | SMS parsing and classification|
+| Tulasi Lakshmi | Receipt OCR |
+| Syamala | Testing   |
 
 <!-- TODO: add guide name and institution if your college expects it on the project README. -->
