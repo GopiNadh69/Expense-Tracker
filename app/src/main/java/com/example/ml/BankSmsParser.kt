@@ -22,31 +22,48 @@ data class BankSmsTemplate(
 
 class BankSmsParser(private val classifier: NaiveBayesClassifier) {
 
-    // Regex for amounts: ₹450.00, Rs. 450, INR 1,299.00, $45.00, EUR 50
+    // Regex for amounts: ₹450.00, Rs. 450, INR 1,299.00, $45.00, EUR 50. The digit group accepts
+    // any comma placement so Indian lakh grouping (Rs.1,23,456.78) is read as one number.
     private val amountPatterns = listOf(
-        Pattern.compile("""(?:USD|INR|Rs\.?|EUR|GBP|₹|\$|€|£)\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)""", Pattern.CASE_INSENSITIVE),
-        Pattern.compile("""(?:debited|charged|spent|paid|credited|received)\s+(?:by|with|for)?\s*(?:USD|INR|Rs\.?|₹|\$|€|£)?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)""", Pattern.CASE_INSENSITIVE),
-        Pattern.compile("""(?:amount|sum)\s+of\s+(?:USD|INR|Rs\.?|₹|\$|€|£)?\s*([0-9]+(?:\.[0-9]{1,2})?)""", Pattern.CASE_INSENSITIVE)
+        Pattern.compile("""(?:USD|INR|Rs\.?|EUR|GBP|₹|\$|€|£)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("""(?:debited|charged|spent|paid|credited|received|withdrawn)\s+(?:by|with|for)?\s*(?:USD|INR|Rs\.?|₹|\$|€|£)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("""(?:amount|sum)\s+of\s+(?:USD|INR|Rs\.?|₹|\$|€|£)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", Pattern.CASE_INSENSITIVE)
     )
 
-    // Regex for merchant / payee
+    // A figure introduced by one of these words is a balance or a remaining limit, never the
+    // transaction itself, so it is skipped when the real amount is picked out.
+    private val balanceMarker = Pattern.compile(
+        """(?:avl|avail|available|bal|balance|lmt|limit)\.?\s*[:.]?\s*(?:USD|INR|Rs\.?|₹)?\s*$""",
+        Pattern.CASE_INSENSITIVE
+    )
+
+    // Regex for merchant / payee, most specific first. A payee introduced by "towards" or a VPA
+    // beats a reference field such as "Info: BBPS", and "from" catches a credit's payer.
     private val merchantPatterns = listOf(
-        Pattern.compile("""(?:at|to|for|spent on)\s+([A-Za-z0-9&'\.\s#\-]{2,35}?)(?:\s+(?:on|via|using|ref|dated|\.|balance|avail|avl)|$)""", Pattern.CASE_INSENSITIVE),
-        Pattern.compile("""(?:VPA|UPI|info:?)\s+([A-Za-z0-9&'\.\-_]{2,30})""", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("""towards\s+([A-Za-z0-9&'\.\s#\-]{2,35}?)(?:\s+(?:on|via|using|ref|dated|info)|\.|,|$)""", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("""(?:VPA|UPI)\s+([A-Za-z0-9&'\.\-_@]{2,40})""", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("""(?:NEFT|IMPS|RTGS)\s*:?\s*([A-Za-z0-9&'\.\s\-]{2,35}?)(?:\)|\.|,|$)""", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("""(?:at|to|for|spent on|from|paid to|sent to)\s+([A-Za-z0-9&'\.\s#\-_@]{2,35}?)(?:\s+(?:on|via|using|ref|dated|balance|avail|avl|is|was)|\.|,|$|\))""", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("""(?:info:?)\s+([A-Za-z0-9&'\.\-_]{2,30})""", Pattern.CASE_INSENSITIVE),
         Pattern.compile("""(?:purchase at)\s+([A-Za-z0-9&'\.\s#\-]{2,35}?)""", Pattern.CASE_INSENSITIVE)
     )
 
-    // Account mask: ending 4012, A/c XX8921, acct *1234
-    private val accountPattern = Pattern.compile("""(?:ending|a/c|acct|card)\s*(?:no\.?)?\s*([xX\*]*[0-9]{4})""", Pattern.CASE_INSENSITIVE)
+    // Candidates that are really account or limit text rather than a shop.
+    private val merchantNoise = Pattern.compile(
+        """^(?:your|a/c|acct|account|card|credit|debit|the|an?)\b""",
+        Pattern.CASE_INSENSITIVE
+    )
 
     fun parse(smsText: String): ParsedBankMessage {
         val cleanText = smsText.trim()
 
-        // 1. Extract Amount
+        // 1. Extract Amount, skipping any figure that is a balance or a remaining limit
         var extractedAmount: Double? = null
         for (pattern in amountPatterns) {
             val matcher = pattern.matcher(cleanText)
-            if (matcher.find()) {
+            while (matcher.find()) {
+                val prefix = cleanText.substring(0, matcher.start())
+                if (balanceMarker.matcher(prefix).find()) continue
                 val rawAmt = matcher.group(1)?.replace(",", "")
                 val parsed = rawAmt?.toDoubleOrNull()
                 if (parsed != null && parsed > 0) {
@@ -54,6 +71,7 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
                     break
                 }
             }
+            if (extractedAmount != null) break
         }
 
         // 2. Extract Merchant
@@ -64,8 +82,8 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
                 val candidate = matcher.group(1)?.trim()
                 if (!candidate.isNullOrBlank() &&
                     candidate.length >= 2 &&
-                    !candidate.equals("your", ignoreCase = true) &&
-                    !candidate.equals("a/c", ignoreCase = true)
+                    !merchantNoise.matcher(candidate).find() &&
+                    candidate.any { it.isLetter() }
                 ) {
                     extractedMerchant = cleanMerchantName(candidate)
                     break
@@ -81,11 +99,18 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
         }
 
         // 4. Determine Type (Expense vs Income)
-        val isIncome = cleanText.contains("credited", ignoreCase = true) ||
+        // A message that says both ("debited ... will be credited back") is a debit: the money
+        // leaving the account is what the ledger needs.
+        val isDebit = cleanText.contains("debited", ignoreCase = true) ||
+                      cleanText.contains("withdrawn", ignoreCase = true) ||
+                      cleanText.contains("spent", ignoreCase = true) ||
+                      cleanText.contains("paid", ignoreCase = true)
+        val isIncome = !isDebit && (
+                       cleanText.contains("credited", ignoreCase = true) ||
                        cleanText.contains("deposited", ignoreCase = true) ||
                        cleanText.contains("refund", ignoreCase = true) ||
                        cleanText.contains("salary", ignoreCase = true) ||
-                       cleanText.contains("received from", ignoreCase = true)
+                       cleanText.contains("received from", ignoreCase = true))
 
         val txType = if (isIncome) "INCOME" else "EXPENSE"
 
@@ -110,8 +135,9 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
     }
 
     private fun cleanMerchantName(raw: String): String {
-        return raw.replace(Regex("""(?i)\b(on|dated|ref|no|via|using|at|to)\b.*$"""), "")
-            .trim(' ', '.', ',', '-')
+        return raw.replace(Regex("""(?i)\b(on|dated|ref|no|via|using|at|to|is|was)\b.*$"""), "")
+            .replace(Regex("""(?i)\b(has|have)\s+been\b.*$"""), "")
+            .trim(' ', '.', ',', '-', '(', ')')
     }
 
     companion object {
