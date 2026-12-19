@@ -14,7 +14,8 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+// Robolectric 4.16.1 cannot build a sandbox for API 36, so these tests run on API 34.
+@Config(sdk = [34])
 class LocalBackupManagerTest {
 
     private lateinit var context: Context
