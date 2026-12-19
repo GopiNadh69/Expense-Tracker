@@ -106,6 +106,28 @@ fun LocalAccountScreen(
             }
         }
 
+        // What this login is not: it does not encrypt the ledger.
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            ) {
+                Text(
+                    text = "This does not encrypt your expenses. The ledger is still readable by " +
+                        "anything that can read this app's files, so the passphrase is a check you " +
+                        "choose to use, not a lock on the data.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier
+                        .padding(14.dp)
+                        .testTag("local_account_data_note")
+                )
+            }
+        }
+
         // Set up, or check, the passphrase.
         item {
             Card(
@@ -153,7 +175,8 @@ fun LocalAccountScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Kept on this phone only. The passphrase itself is never stored, only a salted hash of it.",
+                        text = "Kept on this phone only. The passphrase itself is never stored, only a " +
+                            "PBKDF2 digest with a random salt and an iteration count.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.outline
                     )
@@ -227,7 +250,8 @@ fun LocalAccountScreen(
             Text(
                 text = "No login is ever required. Expenses, budgets, bank SMS detection and receipt " +
                     "scanning work exactly the same whether or not a login is set, and none of it " +
-                    "leaves this phone.",
+                    "leaves this phone. The login only remembers a passphrase you chose; it does not " +
+                    "encrypt anything.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline
             )
