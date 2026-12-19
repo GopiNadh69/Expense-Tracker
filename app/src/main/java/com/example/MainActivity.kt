@@ -16,11 +16,13 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.*
@@ -53,7 +55,8 @@ enum class AppScreen(
     TRANSACTIONS("Expenses", Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
     SMS_DETECTOR("Bank SMS", Icons.Filled.Sms, Icons.Outlined.Sms),
     RECEIPT_OCR("Receipt OCR", Icons.Filled.DocumentScanner, Icons.Outlined.DocumentScanner),
-    INSIGHTS("Insights", Icons.Filled.PieChart, Icons.Outlined.PieChart)
+    INSIGHTS("Insights", Icons.Filled.PieChart, Icons.Outlined.PieChart),
+    ACCOUNT("Account", Icons.Filled.Person, Icons.Outlined.Person)
 }
 
 class MainActivity : ComponentActivity() {
@@ -132,6 +135,16 @@ fun MainAppScaffold() {
                 },
                 actions = {
                     IconButton(
+                        onClick = { currentScreen = AppScreen.ACCOUNT },
+                        modifier = Modifier.testTag("top_bar_account_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = "Optional Local Login",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
                         onClick = { isBackupRestoreDialogOpen = true },
                         modifier = Modifier.testTag("top_bar_backup_restore_button")
                     ) {
@@ -162,7 +175,7 @@ fun MainAppScaffold() {
                 windowInsets = WindowInsets.navigationBars,
                 containerColor = MaterialTheme.colorScheme.surface
             ) {
-                AppScreen.entries.forEach { screen ->
+                AppScreen.entries.filter { it != AppScreen.ACCOUNT }.forEach { screen ->
                     val isSelected = currentScreen == screen
                     NavigationBarItem(
                         selected = isSelected,
@@ -232,6 +245,11 @@ fun MainAppScaffold() {
                 AppScreen.RECEIPT_OCR -> {
                     ReceiptScannerScreen(
                         viewModel = viewModel
+                    )
+                }
+                AppScreen.ACCOUNT -> {
+                    LocalAccountScreen(
+                        onContinueWithoutAccount = { currentScreen = AppScreen.DASHBOARD }
                     )
                 }
                 AppScreen.INSIGHTS -> {
