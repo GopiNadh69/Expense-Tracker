@@ -164,7 +164,9 @@ fun ExpenseCard(
                     text = "${if (isExpense) "-" else "+"}₹${String.format(Locale.US, "%.2f", expense.amount)}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (isExpense) MaterialTheme.colorScheme.onSurface else Color(0xFF16A34A)
+                    color = if (isExpense) MaterialTheme.colorScheme.onSurface else Color(0xFF16A34A),
+                    maxLines = 1,
+                    softWrap = false
                 )
 
                 IconButton(
