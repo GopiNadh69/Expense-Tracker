@@ -48,7 +48,12 @@ class NaiveBayesClassifier(private val stateFile: File? = null) {
         "did", "your", "my", "our", "their", "this", "that", "it", "its", "acct",
         "account", "card", "ending", "ref", "no", "id", "txn", "txnid", "transaction",
         "dated", "via", "using", "balance", "avail", "available", "info", "dear",
-        "customer", "bank", "alert", "notification", "otp", "thank", "you"
+        "customer", "bank", "alert", "notification", "otp", "thank", "you",
+        // Receipt and payment boilerplate. A receipt prints these words on every purchase, so
+        // they say nothing about what was bought. "payment" used to hand a grocery receipt to
+        // Salary & Income on its own, because the income seeds carried "payment received".
+        "payment", "method", "invoice", "receipt", "total", "subtotal", "tax", "gst",
+        "sales", "date", "upi", "visa", "mastercard", "rupay"
     )
 
     private val categoryDocCounts = mutableMapOf<ExpenseCategory, Int>()
@@ -258,7 +263,9 @@ class NaiveBayesClassifier(private val stateFile: File? = null) {
         return clean.split(Regex("\\s+"))
             .filter { it.length >= 2 }
             .filter { it !in stopWords }
-            .filter { !it.matches(Regex("^\\d{4,}$")) }
+            // Amounts and dates are noise: "00" and "2026" appear on every receipt and in every
+            // SMS whatever the category, and they used to outweigh the words that do carry signal.
+            .filter { !it.matches(Regex("^\\d+$")) }
     }
 
     fun classify(text: String): ClassificationExplanation {

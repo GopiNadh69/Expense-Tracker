@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -318,7 +319,10 @@ fun SmsDetectorScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .size(38.dp)
@@ -338,7 +342,9 @@ fun SmsDetectorScreen(
                                     Text(
                                         text = parsed.predictedCategory.displayName,
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = "Naive Bayes Confidence: ${(displayConfidence(parsed.confidence) * 100).toInt()}%",
@@ -352,7 +358,10 @@ fun SmsDetectorScreen(
                                 text = if (parsed.amount != null) "₹${String.format(Locale.US, "%.2f", parsed.amount)}" else "Amount pending",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = if (parsed.type == "INCOME") Color(0xFF16A34A) else MaterialTheme.colorScheme.onSurface
+                                color = if (parsed.type == "INCOME") Color(0xFF16A34A) else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(start = 12.dp)
                             )
                         }
 
