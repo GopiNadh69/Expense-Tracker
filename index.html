@@ -115,32 +115,32 @@
   <section class="shots">
     <h2>What it looks like</h2>
 
-    <figure id="shot-dashboard">
-      <img src="screenshots/dashboard.png" alt="Dashboard with the expense jar" loading="lazy" onerror="document.getElementById('shot-dashboard').classList.add('missing')">
+    <figure id="shot-dashboard" class="missing">
+      <img src="screenshots/dashboard.png" onload="document.getElementById('shot-dashboard').classList.remove('missing')" alt="Dashboard with the expense jar" loading="lazy" onerror="document.getElementById('shot-dashboard').classList.add('missing')">
       <div class="placeholder">Screenshot not added yet</div>
       <figcaption>Dashboard: totals for the period, the category breakdown and the expense jar.</figcaption>
     </figure>
 
-    <figure id="shot-expenses">
-      <img src="screenshots/expenses.png" alt="Expense list" loading="lazy" onerror="document.getElementById('shot-expenses').classList.add('missing')">
+    <figure id="shot-expenses" class="missing">
+      <img src="screenshots/expenses.png" onload="document.getElementById('shot-expenses').classList.remove('missing')" alt="Expense list" loading="lazy" onerror="document.getElementById('shot-expenses').classList.add('missing')">
       <div class="placeholder">Screenshot not added yet</div>
       <figcaption>Every transaction, with search, category filters, edit and delete.</figcaption>
     </figure>
 
-    <figure id="shot-sms">
-      <img src="screenshots/sms.png" alt="Bank SMS screen" loading="lazy" onerror="document.getElementById('shot-sms').classList.add('missing')">
+    <figure id="shot-sms" class="missing">
+      <img src="screenshots/sms.png" onload="document.getElementById('shot-sms').classList.remove('missing')" alt="Bank SMS screen" loading="lazy" onerror="document.getElementById('shot-sms').classList.add('missing')">
       <div class="placeholder">Screenshot not added yet</div>
       <figcaption>Bank SMS: a message in, the amount, payee and category out, with the maths behind it.</figcaption>
     </figure>
 
-    <figure id="shot-ocr">
-      <img src="screenshots/ocr.png" alt="Receipt scanning screen" loading="lazy" onerror="document.getElementById('shot-ocr').classList.add('missing')">
+    <figure id="shot-ocr" class="missing">
+      <img src="screenshots/ocr.png" onload="document.getElementById('shot-ocr').classList.remove('missing')" alt="Receipt scanning screen" loading="lazy" onerror="document.getElementById('shot-ocr').classList.add('missing')">
       <div class="placeholder">Screenshot not added yet</div>
       <figcaption>Receipt OCR: a photo from the camera or the gallery, read on the device.</figcaption>
     </figure>
 
-    <figure id="shot-insights">
-      <img src="screenshots/insights.png" alt="Insights screen" loading="lazy" onerror="document.getElementById('shot-insights').classList.add('missing')">
+    <figure id="shot-insights" class="missing">
+      <img src="screenshots/insights.png" onload="document.getElementById('shot-insights').classList.remove('missing')" alt="Insights screen" loading="lazy" onerror="document.getElementById('shot-insights').classList.add('missing')">
       <div class="placeholder">Screenshot not added yet</div>
       <figcaption>Insights: where the money went, by category and over time.</figcaption>
     </figure>
