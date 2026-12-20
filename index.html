@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Expense Tracker</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --card: #171a21;
+    --text: #e8eaee;
+    --muted: #9aa3b2;
+    --accent: #4c8dff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Desktop is refused by default. The app content only appears when the phone rules below match,
+     so a browser with JavaScript disabled still never shows the page on a wide screen. */
+  #app { display: none; }
+  #notice { display: block; }
+
+  @media (max-width: 600px) and (pointer: coarse) {
+    #app { display: block; }
+    #notice { display: none; }
+  }
+  /* A JavaScript second opinion, for phones whose browser reports a fine pointer. */
+  html[data-mobile="true"] #app { display: block; }
+  html[data-mobile="true"] #notice { display: none; }
+  html[data-mobile="false"] #app { display: none; }
+  html[data-mobile="false"] #notice { display: block; }
+
+  #notice {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px;
+    text-align: center;
+  }
+  #notice div { max-width: 26rem; }
+  #notice h1 { font-size: 1.25rem; margin: 0 0 8px; }
+  #notice p { color: var(--muted); margin: 0; }
+
+  header { padding: 28px 20px 8px; }
+  h1 { font-size: 1.6rem; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0; }
+
+  .download { padding: 20px; }
+  .button {
+    display: block;
+    text-align: center;
+    background: var(--accent);
+    color: #fff;
+    text-decoration: none;
+    font-weight: 600;
+    padding: 16px 20px;
+    border-radius: 14px;
+  }
+  .fineprint { color: var(--muted); font-size: 0.82rem; margin: 10px 0 0; }
+
+  .shots { padding: 8px 20px 4px; }
+  .shots h2 { font-size: 1rem; margin: 16px 0 10px; color: var(--muted); font-weight: 600; }
+  figure {
+    margin: 0 0 16px;
+    background: var(--card);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  figure img { display: block; width: 100%; height: auto; }
+  figure .placeholder {
+    display: none;
+    padding: 40px 16px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+  figure.missing img { display: none; }
+  figure.missing .placeholder { display: block; }
+  figcaption { padding: 10px 14px; font-size: 0.85rem; color: var(--muted); }
+
+  .links { padding: 4px 20px 40px; }
+  .links a { color: var(--accent); text-decoration: none; display: block; padding: 12px 0; border-top: 1px solid #232733; }
+  footer { padding: 0 20px 40px; color: var(--muted); font-size: 0.8rem; }
+</style>
+</head>
+<body>
+
+<!-- Shown on anything that is not a phone. Deliberately the default, so it also covers browsers
+     with JavaScript turned off. -->
+<div id="notice">
+  <div>
+    <h1>Open this on your phone</h1>
+    <p>This page shows an Android app, so it is meant for a phone. Scan nothing, type nothing, just open the same link on your phone.</p>
+  </div>
+</div>
+
+<div id="app">
+  <header>
+    <h1>Expense Tracker</h1>
+    <p class="lede">Reads bank SMS and receipt photos, works out what each one was, and keeps the ledger on your phone.</p>
+  </header>
+
+  <div class="download">
+    <a class="button" href="https://github.com/GopiNadh69/Expense-Tracker/releases/latest/download/app-debug.apk">Download the app</a>
+    <p class="fineprint">Debug build, signed with the project's own debug key, so it installs over any earlier build of the same key. Android 7.0 or newer. No account needed.</p>
+  </div>
+
+  <section class="shots">
+    <h2>What it looks like</h2>
+
+    <figure id="shot-dashboard">
+      <img src="screenshots/dashboard.png" alt="Dashboard with the expense jar" loading="lazy" onerror="document.getElementById('shot-dashboard').classList.add('missing')">
+      <div class="placeholder">Screenshot not added yet</div>
+      <figcaption>Dashboard: totals for the period, the category breakdown and the expense jar.</figcaption>
+    </figure>
+
+    <figure id="shot-expenses">
+      <img src="screenshots/expenses.png" alt="Expense list" loading="lazy" onerror="document.getElementById('shot-expenses').classList.add('missing')">
+      <div class="placeholder">Screenshot not added yet</div>
+      <figcaption>Every transaction, with search, category filters, edit and delete.</figcaption>
+    </figure>
+
+    <figure id="shot-sms">
+      <img src="screenshots/sms.png" alt="Bank SMS screen" loading="lazy" onerror="document.getElementById('shot-sms').classList.add('missing')">
+      <div class="placeholder">Screenshot not added yet</div>
+      <figcaption>Bank SMS: a message in, the amount, payee and category out, with the maths behind it.</figcaption>
+    </figure>
+
+    <figure id="shot-ocr">
+      <img src="screenshots/ocr.png" alt="Receipt scanning screen" loading="lazy" onerror="document.getElementById('shot-ocr').classList.add('missing')">
+      <div class="placeholder">Screenshot not added yet</div>
+      <figcaption>Receipt OCR: a photo from the camera or the gallery, read on the device.</figcaption>
+    </figure>
+
+    <figure id="shot-insights">
+      <img src="screenshots/insights.png" alt="Insights screen" loading="lazy" onerror="document.getElementById('shot-insights').classList.add('missing')">
+      <div class="placeholder">Screenshot not added yet</div>
+      <figcaption>Insights: where the money went, by category and over time.</figcaption>
+    </figure>
+  </section>
+
+  <div class="links">
+    <a href="https://github.com/GopiNadh69/Expense-Tracker">Source code on GitHub</a>
+    <a href="https://github.com/GopiNadh69/Expense-Tracker/releases">All builds</a>
+  </div>
+
+  <footer>
+    Everything stays on the phone: no server, no account required, no analytics, no trackers.
+    Signing in with Google is optional and does not encrypt the ledger.
+  </footer>
+</div>
+
+<script>
+  // Second opinion for phones that report a fine pointer, and a re-check on resize and rotation.
+  // The CSS alone already refuses desktop; this only ever adds the phone case back.
+  (function () {
+    function decide() {
+      var narrow = Math.min(window.innerWidth, document.documentElement.clientWidth) <= 600;
+      var touch = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
+        || (navigator.maxTouchPoints || 0) > 0;
+      var phone = narrow && touch;
+      document.documentElement.setAttribute('data-mobile', phone ? 'true' : 'false');
+    }
+    decide();
+    window.addEventListener('resize', decide);
+    window.addEventListener('orientationchange', decide);
+  })();
+</script>
+</body>
+</html>
