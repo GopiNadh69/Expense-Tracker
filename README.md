@@ -4,7 +4,29 @@ An Android app that keeps a personal expense ledger on the phone itself. It read
 
 This is my final year B.Tech (Data Science) team project, 2027.
 
-**Screenshots.** Not in the repository yet. The three that will go here are the dashboard with the expense jar, the Bank SMS screen and the receipt screen; until they exist this section says so rather than linking to files that are not there.
+**Screenshots.** Captures from build 32, taken on a phone.
+
+| Dashboard, month | Dashboard, day |
+| --- | --- |
+| ![Dashboard for the month](docs/screenshots/dashboard-month.jpg) | ![Dashboard for a day](docs/screenshots/dashboard-day.jpg) |
+| Spent and income, the spending jar and the category breakdown. | The same dashboard for a single day. |
+
+| Every transaction | Bank SMS |
+| --- | --- |
+| ![Expense list](docs/screenshots/expenses.jpg) | ![Bank SMS screen](docs/screenshots/sms.jpg) |
+| Search, category filters, edit and delete. | The amount, payee and category out of a message. |
+
+| The maths behind a category | Receipt scanning |
+| --- | --- |
+| ![Naive Bayes breakdown](docs/screenshots/sms-math.jpg) | ![Receipt scanner](docs/screenshots/ocr.jpg) |
+| The same message, with the probabilities the classifier worked out. | A sample receipt read on the device, line items and total extracted. |
+
+| Insights | |
+| --- | --- |
+| ![Insights screen](docs/screenshots/insights.jpg) | |
+| Where the money went, by merchant, by category and against budget. | |
+
+There is a phone-only version of this page with the same screenshots and a download button at <https://gopinadh69.github.io/Expense-Tracker/>.
 
 ## What it does
 
@@ -213,6 +235,12 @@ The classifier only sees the full message text, including the parts the regex la
 5. Payment method is `Credit Card` if the text mentions visa, mastercard, amex or card, otherwise `Card`.
 
 The four sample receipts are drawn into bitmaps at runtime (`createSampleReceiptBitmap`) with `Canvas.drawText`, so the whole screen can be demonstrated on an emulator with no photos on it.
+
+## Download
+
+**Latest build:** [app-debug.apk](https://github.com/GopiNadh69/Expense-Tracker/releases/latest/download/app-debug.apk), Android 7.0 or newer. Every build is attached to a release; the newest is [build 32](https://github.com/GopiNadh69/Expense-Tracker/releases/tag/build-32).
+
+It is a debug build, signed with the debug key that is committed to this repository, so it installs over any earlier build of the same key. That key is not a secret and must not be used for a release.
 
 ## Build and run
 
