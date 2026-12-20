@@ -42,6 +42,36 @@ class NaiveBayesClassifierTest {
         assertEquals(ExpenseCategory.ENTERTAINMENT, explanation.predictedCategory)
     }
 
+    /**
+     * The receipt scanner feeds the merchant, the line items and the raw OCR text to the same
+     * classifier. A grocery receipt used to come back as Salary & Income because "Payment Method:
+     * UPI / VISA" carried the income seed phrase "payment received" and the money fragments ("00",
+     * "1485") drowned out the item names.
+     */
+    @Test
+    fun classify_groceryReceiptText_predictsGroceries() {
+        val receiptText = "BIGBASKET FRESH MART Tax Invoice & Sales Receipt Date: 10/24/2026 #4012 " +
+            "Organic Apples 1kg 180.00 Fresh Milk 2L 130.00 Greek Yogurt 400g 125.00 " +
+            "Atta Flour 5kg 260.00 Farm Fresh Eggs 12pk 110.00 Basmati Rice 2kg 280.00 " +
+            "Sunflower Cooking Oil 1L 400.00 TOTAL 1485.00 Payment Method: UPI / VISA **** 4892 " +
+            "THANK YOU FOR SHOPPING!"
+        val explanation = classifier.classify(receiptText)
+
+        assertEquals(ExpenseCategory.GROCERIES, explanation.predictedCategory)
+        assertTrue("Confidence should be >= 0.60", explanation.confidence >= 0.60)
+    }
+
+    @Test
+    fun classify_receiptBoilerplateOnly_doesNotPredictIncome() {
+        val explanation = classifier.classify(
+            "Tax Invoice & Sales Receipt TOTAL 1485.00 Payment Method: UPI / VISA **** 4892"
+        )
+        assertTrue(
+            "Payment boilerplate alone must not read as income, was ${explanation.predictedCategory}",
+            explanation.predictedCategory != ExpenseCategory.INCOME
+        )
+    }
+
     @Test
     fun parseBankSms_extractsAmountAndMerchant() {
         val sms = "Chase: You made a $14.25 transaction at STARBUCKS #102 on card ending 4412."
