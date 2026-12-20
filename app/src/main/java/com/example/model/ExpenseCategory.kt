@@ -115,7 +115,7 @@ enum class ExpenseCategory(
         icon = Icons.Default.Paid,
         defaultKeywords = listOf(
             "salary", "payroll", "dividend", "interest", "bonus", "credit", "deposited",
-            "refund", "cashback", "reimbursement", "freelance", "stipend", "payment received"
+            "refund", "cashback", "reimbursement", "freelance", "stipend", "credited"
         )
     );
 
