@@ -11,7 +11,10 @@ data class ParsedBankMessage(
     val predictedCategory: ExpenseCategory,
     val confidence: Double,
     val explanation: ClassificationExplanation,
-    val rawSms: String
+    val rawSms: String,
+    // False when the message names both a debit and a credit, so nothing but the wording says
+    // which way the money went. Those are never written to the ledger without a person looking.
+    val directionConfident: Boolean = true
 )
 
 data class BankSmsTemplate(
@@ -102,20 +105,9 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
         }
 
         // 4. Determine Type (Expense vs Income)
-        // A message that says both ("debited ... will be credited back") is a debit: the money
-        // leaving the account is what the ledger needs.
-        val isDebit = cleanText.contains("debited", ignoreCase = true) ||
-                      cleanText.contains("withdrawn", ignoreCase = true) ||
-                      cleanText.contains("spent", ignoreCase = true) ||
-                      cleanText.contains("paid", ignoreCase = true)
-        val isIncome = !isDebit && (
-                       cleanText.contains("credited", ignoreCase = true) ||
-                       cleanText.contains("deposited", ignoreCase = true) ||
-                       cleanText.contains("refund", ignoreCase = true) ||
-                       cleanText.contains("salary", ignoreCase = true) ||
-                       cleanText.contains("received from", ignoreCase = true))
-
-        val txType = if (isIncome) "INCOME" else "EXPENSE"
+        val direction = resolveDirection(cleanText)
+        val isIncome = direction.type == "INCOME"
+        val txType = direction.type
 
         // 5. Run Naive Bayes classification
         val explanation = classifier.classify(cleanText)
@@ -133,9 +125,42 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
             predictedCategory = finalCategory,
             confidence = explanation.confidence,
             explanation = explanation,
-            rawSms = cleanText
+            rawSms = cleanText,
+            directionConfident = direction.confident
         )
     }
+
+    /**
+     * Which way the money went, and whether the wording actually says so.
+     *
+     * Banks word a credit in more ways than "credited": "credit", "deposit", "received",
+     * "cashback", "reversed". Reading only the -ed forms sent real credits to Spent. A debit word
+     * does not make a message a debit on its own either - "cashback credited for the order you
+     * paid" is money coming in - so when both sides appear the earlier mention wins and the result
+     * is marked as not confident, which keeps it out of the ledger until someone approves it.
+     */
+    private fun resolveDirection(text: String): Direction {
+        // "Credit card" is a payment instrument, not a credit: it must not vote on direction.
+        val lower = text.lowercase()
+            .replace("credit card", " ")
+            .replace("debit card", " ")
+            // "received for order X" is a shop telling you it got your money, not money arriving.
+            .replace("received for", " ")
+        val debitAt = firstIndexOf(lower, DEBIT_WORDS)
+        val creditAt = firstIndexOf(lower, CREDIT_WORDS)
+        return when {
+            debitAt == null && creditAt == null -> Direction("EXPENSE", confident = false)
+            creditAt == null -> Direction("EXPENSE", confident = true)
+            debitAt == null -> Direction("INCOME", confident = true)
+            debitAt < creditAt -> Direction("EXPENSE", confident = false)
+            else -> Direction("INCOME", confident = false)
+        }
+    }
+
+    private fun firstIndexOf(text: String, words: List<String>): Int? =
+        words.map { text.indexOf(it) }.filter { it >= 0 }.minOrNull()
+
+    private data class Direction(val type: String, val confident: Boolean)
 
     private fun cleanMerchantName(raw: String): String {
         return raw.replace(Regex("""(?i)\b(on|dated|ref|no|via|using|at|to|is|was)\b.*$"""), "")
@@ -144,6 +169,18 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
     }
 
     companion object {
+        // Words that mean money left the account.
+        private val DEBIT_WORDS = listOf(
+            "debited", "debit", "withdrawn", "withdrawal", "spent", "charged", "paid",
+            "purchase", "transferred to", "sent to"
+        )
+
+        // Words that mean money arrived.
+        private val CREDIT_WORDS = listOf(
+            "credited", "credit", "deposited", "deposit", "received", "refund", "cashback",
+            "reversed", "salary", "stipend", "transferred from", "received from"
+        )
+
         val PRESET_TEMPLATES = listOf(
             BankSmsTemplate(
                 bankName = "HDFC Bank (Dining)",
