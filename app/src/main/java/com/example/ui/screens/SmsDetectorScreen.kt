@@ -224,6 +224,51 @@ fun SmsDetectorScreen(
             }
         }
 
+        // How incoming messages are handled. The user asked to see which mode is on, not just
+        // find out by watching where entries land.
+        item {
+            val autoAdd = uiState.smsAutoAddEnabled
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (autoAdd) {
+                                "Automatic: clean messages are added for you"
+                            } else {
+                                "Review first: every message waits for approval"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (autoAdd) {
+                                "A message with a clear amount and a clear debit or credit goes straight to Spent or Income. Uncertain ones stay below for you to approve."
+                            } else {
+                                "Every incoming bank message stays in the list below until you approve it."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Switch(
+                        checked = autoAdd,
+                        onCheckedChange = { viewModel.setSmsAutoAddEnabled(it) }
+                    )
+                }
+            }
+        }
+
         // Bank SMS Simulator Presets
         item {
             Text(
