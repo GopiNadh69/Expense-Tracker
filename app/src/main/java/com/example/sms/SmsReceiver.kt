@@ -6,6 +6,7 @@ import android.content.Intent
 import android.provider.Telephony
 import android.util.Log
 import com.example.data.ExpenseRepository
+import com.example.data.SmsSettingsStore
 import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
 import com.example.model.SmsMessageLog
@@ -56,8 +57,28 @@ class SmsReceiver : BroadcastReceiver() {
                         Log.d("SmsReceiver", "Ignoring bank SMS with no readable amount from $sender")
                         return@launch
                     }
-                    // Log only. Nothing reaches the ledger until the user approves the entry from
-                    // the Bank SMS screen, which writes the expense and marks this row processed.
+                    // A message that reads cleanly goes straight into the ledger, which is what
+                    // makes the feature useful; anything uncertain keeps the approve control.
+                    val autoAddEnabled = SmsSettingsStore(context).isAutoAddEnabled()
+                    val decision = SmsAutoAddPolicy.decide(parsed, autoAddEnabled)
+                    val autoAdded = decision == SmsAutoAddPolicy.Decision.AUTO_ADD
+
+                    if (autoAdded) {
+                        val written = repository.addExpense(
+                            SmsAutoAddPolicy.toExpense(
+                                parsed = parsed,
+                                sender = sender,
+                                notes = "Added automatically from a bank SMS"
+                            )
+                        )
+                        if (written.isFailure) {
+                            Log.e("SmsReceiver", "Could not write the SMS to the ledger", written.exceptionOrNull())
+                        }
+                    }
+
+                    // Every message is still logged, so the Bank SMS screen shows what happened.
+                    // An automatic entry is logged as already processed, which is what keeps it
+                    // out of the approval list.
                     repository.addSmsLog(
                         SmsMessageLog(
                             sender = sender,
@@ -66,7 +87,7 @@ class SmsReceiver : BroadcastReceiver() {
                             parsedMerchant = parsed.merchant,
                             predictedCategory = parsed.predictedCategory.displayName,
                             confidence = parsed.confidence,
-                            isProcessed = false,
+                            isProcessed = autoAdded,
                             receivedAtMillis = System.currentTimeMillis()
                         )
                     )
