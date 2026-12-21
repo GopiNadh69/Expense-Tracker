@@ -7,7 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.BackupFileSummary
 import com.example.data.BudgetStore
 import com.example.data.ExpenseRepository
+import com.example.data.LedgerTotals
 import com.example.data.LocalBackupManager
+import com.example.data.SmsSettingsStore
 import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
 import com.example.ml.ParsedBankMessage
@@ -50,7 +52,9 @@ data class ExpenseUiState(
     val latestBackup: BackupFileSummary? = null,
     val allBackups: List<BackupFileSummary> = emptyList(),
     val statusNotification: String? = null,
-    val isBackingUpOrRestoring: Boolean = false
+    val isBackingUpOrRestoring: Boolean = false,
+    // Whether a bank SMS that reads cleanly is written to the ledger on its own. Default on.
+    val smsAutoAddEnabled: Boolean = true
 )
 
 class ExpenseViewModel(application: Application) : AndroidViewModel(application) {
@@ -61,6 +65,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     private val repository = ExpenseRepository(application.applicationContext)
     val backupManager = LocalBackupManager(application.applicationContext)
     private val budgetStore = BudgetStore(application.applicationContext)
+    private val smsSettings = SmsSettingsStore(application.applicationContext)
 
     private val _uiState = MutableStateFlow(ExpenseUiState())
     val uiState: StateFlow<ExpenseUiState> = _uiState.asStateFlow()
@@ -74,7 +79,12 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     init {
         updatePeriodLabel()
         refreshBackupSummaries()
-        _uiState.update { it.copy(budgets = budgetStore.getAll()) }
+        _uiState.update {
+            it.copy(
+                budgets = budgetStore.getAll(),
+                smsAutoAddEnabled = smsSettings.isAutoAddEnabled()
+            )
+        }
         observeData()
         viewModelScope.launch {
             repository.seedSampleExpensesIfFirstLaunch()
@@ -199,6 +209,15 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.deleteExpense(expenseId)
         }
+    }
+
+    /**
+     * Turns automatic ledger entry for bank SMS on or off. Off means every message waits for the
+     * approve button, which is the old behaviour.
+     */
+    fun setSmsAutoAddEnabled(enabled: Boolean) {
+        smsSettings.setAutoAddEnabled(enabled)
+        _uiState.update { it.copy(smsAutoAddEnabled = enabled) }
     }
 
     /**
@@ -623,20 +642,12 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        // 2. Compute financial totals
-        var totalExp = 0.0
-        var totalInc = 0.0
-        val categoryTotals = mutableMapOf<ExpenseCategory, Double>()
-
-        for (exp in timeframeFiltered) {
-            if (exp.type == "EXPENSE") {
-                totalExp += exp.amount
-                val cat = ExpenseCategory.fromString(exp.category)
-                categoryTotals[cat] = (categoryTotals[cat] ?: 0.0) + exp.amount
-            } else {
-                totalInc += exp.amount
-            }
-        }
+        // 2. Compute financial totals. The rule that decides Spent versus Income lives in
+        // LedgerTotals so the same code is what the tests exercise.
+        val totals = LedgerTotals.of(timeframeFiltered)
+        val totalExp = totals.spent
+        val totalInc = totals.income
+        val categoryTotals = totals.spentByCategory
 
         // 3. Build Pie Chart Slices
         val slices = categoryTotals.mapNotNull { (category, amount) ->
