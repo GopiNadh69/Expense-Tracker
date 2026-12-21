@@ -177,7 +177,7 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
 
         // Words that mean money arrived.
         private val CREDIT_WORDS = listOf(
-            "credited", "credit", "deposited", "deposit", "received", "refund", "cashback",
+            "credited", "credit", "deposited", "deposit", "received", "refund",
             "reversed", "salary", "stipend", "transferred from", "received from"
         )
 
