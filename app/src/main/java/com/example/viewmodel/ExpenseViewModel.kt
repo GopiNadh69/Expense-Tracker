@@ -506,6 +506,32 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(lastParsedSms = null) }
     }
 
+    /**
+     * Corrects the ledger row a bank message produced. Amount, category and direction are written
+     * together, so the row moves between Spent and Income in one step instead of leaving the old
+     * total behind.
+     */
+    fun updateSmsEntry(log: SmsMessageLog, amount: Double, category: ExpenseCategory, type: String) {
+        viewModelScope.launch {
+            repository.updateSmsEntry(log, amount, category, type).onFailure { error ->
+                _uiState.update {
+                    it.copy(errorMessage = error.message ?: "Could not change that entry.")
+                }
+            }
+        }
+    }
+
+    /** Removes the ledger row a bank message produced, leaving the message in the history. */
+    fun deleteSmsEntry(log: SmsMessageLog) {
+        viewModelScope.launch {
+            repository.deleteSmsEntry(log).onFailure { error ->
+                _uiState.update {
+                    it.copy(errorMessage = error.message ?: "Could not delete that entry.")
+                }
+            }
+        }
+    }
+
     private fun markLastSmsLogProcessed() {
         val logId = lastSmsLogId ?: return
         lastSmsLogId = null

@@ -57,6 +57,13 @@ class SmsReceiver : BroadcastReceiver() {
                         return@launch
                     }
 
+                    // A message that has already been recorded is never written twice. A repeat
+                    // delivery must not overwrite a correction the user made by hand.
+                    if (repository.findSmsLogByBody(body) != null) {
+                        Log.d("SmsReceiver", "Ignoring a bank SMS that has already been recorded")
+                        return@launch
+                    }
+
                     // Every message with an amount goes straight into the ledger. There is no
                     // approval step and no confidence gate: the wording decides spend or income,
                     // and a row that lands in the wrong category can be corrected in the app.
@@ -81,7 +88,9 @@ class SmsReceiver : BroadcastReceiver() {
                             parsedMerchant = parsed.merchant,
                             predictedCategory = parsed.predictedCategory.displayName,
                             confidence = parsed.confidence,
+                            parsedType = parsed.type,
                             isProcessed = written.isSuccess,
+                            expenseId = written.getOrNull(),
                             receivedAtMillis = System.currentTimeMillis()
                         )
                     )

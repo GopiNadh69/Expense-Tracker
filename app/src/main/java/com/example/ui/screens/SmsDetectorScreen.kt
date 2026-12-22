@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,6 +64,8 @@ fun SmsDetectorScreen(
     var activeParsedResult by remember { mutableStateOf<ParsedBankMessage?>(null) }
     var selectedPresetName by remember { mutableStateOf(BankSmsParser.PRESET_TEMPLATES.first().bankName) }
     var showMathInspector by remember { mutableStateOf(true) }
+    // The history row whose editor is open, if any.
+    var editingLog by remember { mutableStateOf<SmsMessageLog?>(null) }
 
     // SMS permission, in three honest states: granted, not asked yet, or refused by Android.
     // Android stops showing the dialog after a denial, so "blocked" has to be its own state
@@ -516,7 +520,9 @@ fun SmsDetectorScreen(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { editingLog = log }
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(
@@ -560,7 +566,13 @@ fun SmsDetectorScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = if (log.isProcessed) "Added to the ledger" else "Not added",
+                                text = when {
+                                    log.expenseId != null -> "Added to the ledger"
+                                    // The message outlives its ledger row: deleting the entry
+                                    // leaves the history entry in place and says so here.
+                                    log.isProcessed -> "Ledger entry deleted, message kept"
+                                    else -> "Not added"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -570,4 +582,121 @@ fun SmsDetectorScreen(
             }
         }
     }
+
+    editingLog?.let { log ->
+        SmsEntryDialog(
+            log = log,
+            onDismiss = { editingLog = null },
+            onSave = { amount, category, type ->
+                viewModel.updateSmsEntry(log, amount, category, type)
+                editingLog = null
+            },
+            onDelete = {
+                viewModel.deleteSmsEntry(log)
+                editingLog = null
+            }
+        )
+    }
+}
+
+/**
+ * Edits the ledger row one bank message produced. The amount, the category and the direction are
+ * all here, because all three are things a parser gets wrong and a person can see at a glance.
+ * Deleting removes the ledger row only; the message stays in the history.
+ */
+@Composable
+private fun SmsEntryDialog(
+    log: SmsMessageLog,
+    onDismiss: () -> Unit,
+    onSave: (Double, ExpenseCategory, String) -> Unit,
+    onDelete: () -> Unit
+) {
+    var amountText by remember(log.id) {
+        mutableStateOf(log.parsedAmount?.let { String.format(Locale.US, "%.2f", it) } ?: "")
+    }
+    var category by remember(log.id) { mutableStateOf(ExpenseCategory.fromString(log.predictedCategory)) }
+    var type by remember(log.id) { mutableStateOf(if (log.parsedType == "INCOME") "INCOME" else "EXPENSE") }
+    var categoryMenuOpen by remember(log.id) { mutableStateOf(false) }
+
+    val amount = amountText.trim().toDoubleOrNull()
+    val canSave = log.expenseId != null && amount != null && amount > 0.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Bank SMS entry") },
+        text = {
+            Column {
+                Text(
+                    text = log.body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text("Amount") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = type == "EXPENSE",
+                        onClick = { type = "EXPENSE" },
+                        label = { Text("Spent") }
+                    )
+                    FilterChip(
+                        selected = type == "INCOME",
+                        onClick = { type = "INCOME" },
+                        label = { Text("Income") }
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Box {
+                    OutlinedButton(onClick = { categoryMenuOpen = true }) {
+                        Text(category.displayName)
+                    }
+                    DropdownMenu(
+                        expanded = categoryMenuOpen,
+                        onDismissRequest = { categoryMenuOpen = false }
+                    ) {
+                        ExpenseCategory.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.displayName) },
+                                onClick = {
+                                    category = option
+                                    categoryMenuOpen = false
+                                }
+                            )
+                        }
+                    }
+                }
+                if (log.expenseId == null) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "This message has no ledger entry. The message itself stays here.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { if (canSave) onSave(amount ?: 0.0, category, type) },
+                enabled = canSave
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDelete, enabled = log.expenseId != null) {
+                Text("Delete entry")
+            }
+        }
+    )
 }
