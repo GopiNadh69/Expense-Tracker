@@ -26,7 +26,7 @@ This is my final year B.Tech (Data Science) team project, 2027.
 | ![Insights screen](docs/screenshots/insights.jpg) | |
 | Where the money went, by merchant, by category and against budget. | |
 
-There is a phone-only version of this page with the same screenshots and a download button at.
+There is a phone-only version of this page with the same screenshots and a download button at <https://gopinadh69.github.io/Expense-Tracker/>.
 
 ## What it does
 
@@ -238,7 +238,7 @@ The four sample receipts are drawn into bitmaps at runtime (\\\`createSampleRece
 
 ## Download
 
-**Latest build:** [app-debug.apk](https://github.com/GopiNadh69/Expense-Tracker/releases/latest/download/app-debug.apk), Android 7.0 or newer. Every build is attached to a release; the newest is [build 32](https://github.com/GopiNadh69/Expense-Tracker/releases/tag/build-32).
+**Latest build:** [app-debug.apk](https://github.com/GopiNadh69/Expense-Tracker/releases/latest/download/app-debug.apk), Android 7.0 or newer. That link always serves the newest release; [all builds](https://github.com/GopiNadh69/Expense-Tracker/releases) are on the releases page.
 
 It is a debug build, signed with the debug key that is committed to this repository, so it installs over any earlier build of the same key. That key is not a secret and must not be used for a release.
 
