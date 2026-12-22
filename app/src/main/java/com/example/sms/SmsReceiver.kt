@@ -6,7 +6,6 @@ import android.content.Intent
 import android.provider.Telephony
 import android.util.Log
 import com.example.data.ExpenseRepository
-import com.example.data.SmsSettingsStore
 import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
 import com.example.model.SmsMessageLog
@@ -50,35 +49,30 @@ class SmsReceiver : BroadcastReceiver() {
 
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    // A promotion or an OTP can contain a debit word without any amount. Nothing
-                    // to approve means nothing worth logging, so those are dropped here rather
-                    // than filling the approval list with empty entries.
-                    if (parsed.amount == null || parsed.amount <= 0.0) {
+                    // A promotion, an OTP or a balance update can carry a debit word without
+                    // any amount. There is nothing to record, so it is dropped here and never
+                    // reaches the ledger or the history list.
+                    if (SmsAutoAddPolicy.decide(parsed) == SmsAutoAddPolicy.Decision.DROP) {
                         Log.d("SmsReceiver", "Ignoring bank SMS with no readable amount from $sender")
                         return@launch
                     }
-                    // A message that reads cleanly goes straight into the ledger, which is what
-                    // makes the feature useful; anything uncertain keeps the approve control.
-                    val autoAddEnabled = SmsSettingsStore(context).isAutoAddEnabled()
-                    val decision = SmsAutoAddPolicy.decide(parsed, autoAddEnabled)
-                    val autoAdded = decision == SmsAutoAddPolicy.Decision.AUTO_ADD
 
-                    if (autoAdded) {
-                        val written = repository.addExpense(
-                            SmsAutoAddPolicy.toExpense(
-                                parsed = parsed,
-                                sender = sender,
-                                notes = "Added automatically from a bank SMS"
-                            )
+                    // Every message with an amount goes straight into the ledger. There is no
+                    // approval step and no confidence gate: the wording decides spend or income,
+                    // and a row that lands in the wrong category can be corrected in the app.
+                    val written = repository.addExpense(
+                        SmsAutoAddPolicy.toExpense(
+                            parsed = parsed,
+                            sender = sender,
+                            notes = "Added automatically from a bank SMS"
                         )
-                        if (written.isFailure) {
-                            Log.e("SmsReceiver", "Could not write the SMS to the ledger", written.exceptionOrNull())
-                        }
+                    )
+                    if (written.isFailure) {
+                        Log.e("SmsReceiver", "Could not write the SMS to the ledger", written.exceptionOrNull())
                     }
 
-                    // Every message is still logged, so the Bank SMS screen shows what happened.
-                    // An automatic entry is logged as already processed, which is what keeps it
-                    // out of the approval list.
+                    // The message is kept as history of what was added, and marked as written
+                    // only when the ledger row actually went in.
                     repository.addSmsLog(
                         SmsMessageLog(
                             sender = sender,
@@ -87,7 +81,7 @@ class SmsReceiver : BroadcastReceiver() {
                             parsedMerchant = parsed.merchant,
                             predictedCategory = parsed.predictedCategory.displayName,
                             confidence = parsed.confidence,
-                            isProcessed = autoAdded,
+                            isProcessed = written.isSuccess,
                             receivedAtMillis = System.currentTimeMillis()
                         )
                     )

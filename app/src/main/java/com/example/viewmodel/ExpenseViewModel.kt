@@ -9,7 +9,6 @@ import com.example.data.BudgetStore
 import com.example.data.ExpenseRepository
 import com.example.data.LedgerTotals
 import com.example.data.LocalBackupManager
-import com.example.data.SmsSettingsStore
 import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
 import com.example.ml.ParsedBankMessage
@@ -52,9 +51,7 @@ data class ExpenseUiState(
     val latestBackup: BackupFileSummary? = null,
     val allBackups: List<BackupFileSummary> = emptyList(),
     val statusNotification: String? = null,
-    val isBackingUpOrRestoring: Boolean = false,
-    // Whether a bank SMS that reads cleanly is written to the ledger on its own. Default on.
-    val smsAutoAddEnabled: Boolean = true
+    val isBackingUpOrRestoring: Boolean = false
 )
 
 class ExpenseViewModel(application: Application) : AndroidViewModel(application) {
@@ -65,7 +62,6 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     private val repository = ExpenseRepository(application.applicationContext)
     val backupManager = LocalBackupManager(application.applicationContext)
     private val budgetStore = BudgetStore(application.applicationContext)
-    private val smsSettings = SmsSettingsStore(application.applicationContext)
 
     private val _uiState = MutableStateFlow(ExpenseUiState())
     val uiState: StateFlow<ExpenseUiState> = _uiState.asStateFlow()
@@ -80,10 +76,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         updatePeriodLabel()
         refreshBackupSummaries()
         _uiState.update {
-            it.copy(
-                budgets = budgetStore.getAll(),
-                smsAutoAddEnabled = smsSettings.isAutoAddEnabled()
-            )
+            it.copy(budgets = budgetStore.getAll())
         }
         observeData()
         viewModelScope.launch {
@@ -209,15 +202,6 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.deleteExpense(expenseId)
         }
-    }
-
-    /**
-     * Turns automatic ledger entry for bank SMS on or off. Off means every message waits for the
-     * approve button, which is the old behaviour.
-     */
-    fun setSmsAutoAddEnabled(enabled: Boolean) {
-        smsSettings.setAutoAddEnabled(enabled)
-        _uiState.update { it.copy(smsAutoAddEnabled = enabled) }
     }
 
     /**
@@ -520,34 +504,6 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         addExpense(expense)
         markLastSmsLogProcessed()
         _uiState.update { it.copy(lastParsedSms = null) }
-    }
-
-    /**
-     * Approves one pending SMS log from the history list: writes it to the ledger and marks the
-     * log row processed so it is not offered again.
-     */
-    fun approveSmsLog(log: SmsMessageLog) {
-        val parsed = smsParser.parse(log.body)
-        val amount = log.parsedAmount ?: parsed.amount
-        if (amount == null || amount <= 0.0) {
-            _uiState.update {
-                it.copy(errorMessage = "That SMS has no amount, so it cannot be added to the ledger.")
-            }
-            return
-        }
-        val expense = Expense(
-            amount = amount,
-            category = log.predictedCategory,
-            merchant = log.parsedMerchant ?: parsed.merchant ?: "Unknown Merchant",
-            type = parsed.type,
-            paymentMethod = if (parsed.accountMask != null) "Card ending ${parsed.accountMask}" else "Debit Card",
-            source = "SMS_AUTO",
-            rawText = log.body,
-            confidence = log.confidence,
-            notes = "Approved from bank SMS (${log.sender})"
-        )
-        addExpense(expense)
-        viewModelScope.launch { repository.markSmsProcessed(log.id) }
     }
 
     private fun markLastSmsLogProcessed() {

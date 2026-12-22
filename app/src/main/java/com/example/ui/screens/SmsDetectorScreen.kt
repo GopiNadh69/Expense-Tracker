@@ -224,51 +224,6 @@ fun SmsDetectorScreen(
             }
         }
 
-        // How incoming messages are handled. The user asked to see which mode is on, not just
-        // find out by watching where entries land.
-        item {
-            val autoAdd = uiState.smsAutoAddEnabled
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                )
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (autoAdd) {
-                                "Automatic: clean messages are added for you"
-                            } else {
-                                "Review first: every message waits for approval"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (autoAdd) {
-                                "A message with a clear amount and a clear debit or credit goes straight to Spent or Income. Uncertain ones stay below for you to approve."
-                            } else {
-                                "Every incoming bank message stays in the list below until you approve it."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Switch(
-                        checked = autoAdd,
-                        onCheckedChange = { viewModel.setSmsAutoAddEnabled(it) }
-                    )
-                }
-            }
-        }
-
         // Bank SMS Simulator Presets
         item {
             Text(
@@ -437,7 +392,7 @@ fun SmsDetectorScreen(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        // Approve and Record Button
+                        // Record Button
                         Button(
                             onClick = {
                                 viewModel.recordParsedSmsAsExpense(parsed)
@@ -445,7 +400,7 @@ fun SmsDetectorScreen(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Approve & Add to Expense Ledger", fontWeight = FontWeight.Bold)
+                            Text("Add to Expense Ledger", fontWeight = FontWeight.Bold)
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
@@ -555,7 +510,7 @@ fun SmsDetectorScreen(
                 )
             }
 
-            items(uiState.smsLogs.take(5)) { log ->
+            items(uiState.smsLogs) { log ->
                 Card(
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
@@ -591,28 +546,24 @@ fun SmsDetectorScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (!log.isProcessed) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = log.parsedAmount?.let {
-                                        String.format(Locale.getDefault(), "₹%.2f", it)
-                                    } ?: "No amount found",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Button(
-                                    onClick = { viewModel.approveSmsLog(log) },
-                                    shape = RoundedCornerShape(8.dp),
-                                    enabled = (log.parsedAmount ?: 0.0) > 0.0
-                                ) {
-                                    Text("Approve", style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = log.parsedAmount?.let {
+                                    String.format(Locale.getDefault(), "₹%.2f", it)
+                                } ?: "No amount found",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (log.isProcessed) "Added to the ledger" else "Not added",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
