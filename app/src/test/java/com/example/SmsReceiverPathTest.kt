@@ -84,6 +84,22 @@ class SmsReceiverPathTest {
         // The exact pair from a Kotak account on 22-12-26: one credit that was recorded and one
         // debit that was not. The debit says "Sent", the credit says "Received", and only the
         // second was on the receiver's own list of words.
+        // Andhra Pradesh Grameena Bank: a debit that names both directions and a credit written
+        // "Rs.5/-". The header was not on the allowlist.
+        Case(
+            "APGB debit",
+            "AD-APGB",
+            "Your a/c no. XXXXXXXXXXXX9181 is debited for Rs.40.00 on 22/12/2026 16:42:12 and credited to VPA Q183098196@ybl (UPI Ref no 008795144010) -APGBank",
+            40.00,
+            "EXPENSE"
+        ),
+        Case(
+            "APGB credit",
+            "AD-APGB",
+            "Dear Customer, An amount of Rs.5/- is credited in your A/c XXXX9181 on 22-12-2026, UPI Ref No:082167026956. At present A/c Balance is Rs.1048.29 -APGBank",
+            5.00,
+            "INCOME"
+        ),
         Case(
             "Kotak UPI debit",
             "AD-KOTAKB",
@@ -146,8 +162,36 @@ class SmsReceiverPathTest {
         assertEquals("every message wrote one row", cases.size, expenses.size)
 
         val totals = LedgerTotals.of(expenses)
-        assertEquals("debits land in Spent", 450.00 + 1850.00 + 699.00 + 1500.00 + 280.00 + 1.00, totals.spent, 0.01)
-        assertEquals("credits land in Income", 2000.00 + 1.00, totals.income, 0.01)
+        assertEquals(
+            "debits land in Spent",
+            450.00 + 1850.00 + 699.00 + 1500.00 + 280.00 + 1.00 + 40.00,
+            totals.spent,
+            0.01
+        )
+        assertEquals("credits land in Income", 2000.00 + 1.00 + 5.00, totals.income, 0.01)
+    }
+
+    @Test
+    fun aBankMissingFromTheAllowlistStillGetsInWhenTheMessageIsATransaction() {
+        // APGB was not on the list, and its messages were dropped without a trace. The allowlist
+        // is the fast path now, not the only way in.
+        assertTrue("APGB is on the list now", SmsReceiver.isKnownBankSender("AD-APGB"))
+        assertTrue(
+            "a header nobody listed still gets in when the body carries an amount",
+            SmsReceiver.isBankAlertSender("AD-NEWBNK", 40.00)
+        )
+        assertFalse(
+            "but not when there is no amount to record",
+            SmsReceiver.isBankAlertSender("AD-NEWBNK", null)
+        )
+        assertFalse(
+            "a personal number is never a bank alert",
+            SmsReceiver.isBankAlertSender("+919392602187", 40.00)
+        )
+        assertFalse(
+            "and neither is an ordinary name",
+            SmsReceiver.isBankAlertSender("Rahul", 40.00)
+        )
     }
 
     @Test
