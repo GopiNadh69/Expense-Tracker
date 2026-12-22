@@ -34,7 +34,9 @@ jobs:
           for path in sorted(glob.glob('/tmp/ci/payload-*.json')):
               data = json.load(open(path))
               for target, blob in data.get('files', {}).items():
-                  os.makedirs(os.path.dirname(target), exist_ok=True)
+                  parent = os.path.dirname(target)
+                  if parent:
+                      os.makedirs(parent, exist_ok=True)
                   with open(target, 'wb') as handle:
                       handle.write(gzip.decompress(base64.b64decode(blob)))
                   written += 1
