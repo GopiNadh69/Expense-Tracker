@@ -289,7 +289,7 @@ The SMS permission must be granted for the receiver to fire.
 
 The first Robolectric run downloads its Android runtime jars, so it needs network access once.
 
-Thirteen test classes, 57 tests:
+Fourteen test classes, 59 tests:
 
 | File | What it covers |
 | --- | --- |
@@ -306,6 +306,7 @@ Thirteen test classes, 57 tests:
 | `SmsAutoAddTest.kt` | 7 tests: the rule itself - a message with an amount is recorded as a spend or as income, one without an amount is dropped, and a low category confidence never holds a debit back |
 | `SmsAutoAddPathTest.kt` | 5 tests: six debit formats and three credit formats go from message to ledger row with no approval step, a mixed month keeps Spent and Income apart, and a message with no amount writes nothing |
 | `SmsHistoryEditTest.kt` | 6 tests: correcting an amount and direction moves the money between Spent and Income in one step, the history row shows the correction, deleting keeps the message and drops the ledger row, and a repeat delivery does not overwrite a correction |
+| `SmsReceiverPathTest.kt` | 2 tests: the receiver's own order for real bank messages - sender, verb, parse, decide, write, totals - and the two checks that can drop a message silently |
 
 Most of these pin behaviour rather than measure quality: the classification cases are close paraphrases of the seeded sentences, and the parser cases are the app's own demo templates. `BankSmsClassifierEvalTest` is the one that measures accuracy on messages the model has not seen, and `BankSmsFormatsTest` is the one that fails if a real bank format stops parsing.
 

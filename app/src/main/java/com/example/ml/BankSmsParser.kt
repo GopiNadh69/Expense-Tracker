@@ -206,6 +206,23 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
         private fun words(vararg forms: String): List<Pattern> =
             forms.map { Pattern.compile("""\b${Pattern.quote(it)}\b""") }
 
+        /**
+         * Whether the body carries wording that means money moved, which is the receiver's gate
+         * before it parses anything.
+         *
+         * It reads the same two lists the direction step reads, on purpose. The receiver used to
+         * keep its own copy, that copy fell behind, and a UPI debit worded "Sent Rs.1.00 from
+         * Kotak Bank A/c X2380 to ..." was dropped there before the parser ever saw it - while
+         * the matching credit, which says "Received", went straight through.
+         */
+        fun mentionsMoneyMovement(text: String): Boolean {
+            val lower = text.lowercase()
+                .replace("credit card", " ".repeat("credit card".length))
+                .replace("debit card", " ".repeat("debit card".length))
+                .replace("received for", " ".repeat("received for".length))
+            return (DEBIT_WORDS + CREDIT_WORDS).any { it.matcher(lower).find() }
+        }
+
         val PRESET_TEMPLATES = listOf(
             BankSmsTemplate(
                 bankName = "HDFC Bank (Dining)",

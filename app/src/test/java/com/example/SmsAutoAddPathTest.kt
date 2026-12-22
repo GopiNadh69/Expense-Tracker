@@ -74,6 +74,16 @@ class SmsAutoAddPathTest {
             body = "Rs.250.00 debited from A/c XX1234 to VPA blinkit@ybl on 24-Oct.",
             amount = 250.00,
             type = "EXPENSE"
+        ),
+        // The pair from a Kotak account on 22-12-26. The debit never said "debited", so the
+        // receiver's own verb list dropped it before parsing while the credit, which says
+        // "Received", went through. Both stay here so that cannot come back.
+        Case(
+            name = "Kotak UPI debit worded as sent",
+            sender = "AD-KOTAKB",
+            body = "Sent Rs.1.00 from Kotak Bank A/c X2380 to VINAY HANUMA SAI Vinay Hanuma VOLETI on 22-12-26. UPI Ref 168339404374. Not done by you? Tap https://kotak.bank.in/KBANKT/Fraud",
+            amount = 1.00,
+            type = "EXPENSE"
         )
     )
 
@@ -97,6 +107,13 @@ class SmsAutoAddPathTest {
             sender = "AD-ICICIB",
             body = "Your A/c XX1234 has been credited with Rs.500.00 on 22-12-26 by VPA friend@okhdfc.",
             amount = 500.00,
+            type = "INCOME"
+        ),
+        Case(
+            name = "Kotak UPI credit",
+            sender = "AD-KOTAKB",
+            body = "Received Rs.1.00 in your Kotak Bank AC 2380 from VINAY HANUMA SAI Vinay Hanuma VOLETI on 22-12-26.UPI Ref:008808350638",
+            amount = 1.00,
             type = "INCOME"
         )
     )
@@ -153,8 +170,8 @@ class SmsAutoAddPathTest {
 
         val totals = LedgerTotals.of(expenses)
 
-        assertEquals(5029.00, totals.spent, 0.01)
-        assertEquals(70500.00, totals.income, 0.01)
+        assertEquals(5030.00, totals.spent, 0.01)
+        assertEquals(70501.00, totals.income, 0.01)
     }
 
     @Test
