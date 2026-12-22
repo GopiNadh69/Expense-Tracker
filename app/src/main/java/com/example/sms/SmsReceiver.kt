@@ -127,16 +127,6 @@ class SmsReceiver : BroadcastReceiver() {
             "PAYTM", "PAYTMB", "PHONPE", "GOOGLP", "AMZNIN", "MOBIKW"
         )
 
-        /**
-         * Words that mean money moved. A bank SMS without one of these is an OTP, a balance
-         * update or a promotion rather than a transaction.
-         */
-        private val TRANSACTION_VERBS = listOf(
-            "debited", "debit", "withdrawn", "withdrawal", "spent", "charged", "paid",
-            "purchase", "transferred", "credited", "credit", "deposited", "received",
-            "refund", "refunded", "cashback", "reversed"
-        )
-
         fun isKnownBankSender(rawSender: String?): Boolean {
             if (rawSender.isNullOrBlank()) return false
             // A DLT sender ID arrives as "HDFCBK", "AD-HDFCBK" or, on newer networks,
@@ -149,8 +139,15 @@ class SmsReceiver : BroadcastReceiver() {
             return parts.any { it in KNOWN_BANK_SENDERS }
         }
 
-        fun hasDebitOrCreditVerb(body: String): Boolean {
-            return TRANSACTION_VERBS.any { body.contains(it, ignoreCase = true) }
-        }
+        /**
+         * Whether the body carries wording that means money moved. A bank SMS without it is an
+         * OTP, a balance update or a promotion rather than a transaction.
+         *
+         * The words live in [BankSmsParser] now, next to the ones that decide direction. This
+         * list used to be a copy, and it was missing "sent": a Kotak UPI debit worded "Sent
+         * Rs.1.00 from Kotak Bank A/c X2380 to ..." was dropped here and never reached the parser,
+         * while the credit saying "Received" was recorded.
+         */
+        fun hasDebitOrCreditVerb(body: String): Boolean = BankSmsParser.mentionsMoneyMovement(body)
     }
 }
