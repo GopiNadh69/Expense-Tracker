@@ -23,23 +23,35 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/ci
-          cp ci/payload.json /tmp/ci/payload.json
+          cp ci/payload-*.json /tmp/ci/ 2>/dev/null || true
           git config user.name "Expense Tracker CI"
           git config user.email "actions@users.noreply.github.com"
           git checkout -B fix/sms-debit-auto-add origin/main
           python3 <<'PYCODE'
-          import base64, gzip, json, os
-          payload = json.load(open('/tmp/ci/payload.json'))
-          for path, blob in payload.items():
-              os.makedirs(os.path.dirname(path), exist_ok=True)
-              with open(path, 'wb') as handle:
-                  handle.write(gzip.decompress(base64.b64decode(blob)))
-          print('wrote', len(payload), 'files')
+          import base64, glob, gzip, json, os
+          written = 0
+          deleted = 0
+          for path in sorted(glob.glob('/tmp/ci/payload-*.json')):
+              data = json.load(open(path))
+              for target, blob in data.get('files', {}).items():
+                  os.makedirs(os.path.dirname(target), exist_ok=True)
+                  with open(target, 'wb') as handle:
+                      handle.write(gzip.decompress(base64.b64decode(blob)))
+                  written += 1
+              for target in data.get('delete', []):
+                  if os.path.exists(target):
+                      os.remove(target)
+                      deleted += 1
+          print('wrote', written, 'files and removed', deleted)
           PYCODE
           git add -A
-          git diff --cached --stat
-          git commit -m "fix(sms): let an ordinary debit reach the ledger on its own"
-          git push origin fix/sms-debit-auto-add --force
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+          else
+            git diff --cached --stat
+            git commit -m "fix(sms): record every bank message with an amount, with no approval step"
+            git push origin fix/sms-debit-auto-add --force
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
