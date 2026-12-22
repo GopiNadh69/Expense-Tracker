@@ -289,7 +289,7 @@ The SMS permission must be granted for the receiver to fire.
 
 The first Robolectric run downloads its Android runtime jars, so it needs network access once.
 
-Twelve test classes, 51 tests:
+Thirteen test classes, 57 tests:
 
 | File | What it covers |
 | --- | --- |
@@ -305,6 +305,7 @@ Twelve test classes, 51 tests:
 | `BankSmsClassifierEvalTest.kt` | 1 test: the held-out evaluation below, printing a confusion matrix and per-category precision and recall |
 | `SmsAutoAddTest.kt` | 7 tests: the rule itself - a message with an amount is recorded as a spend or as income, one without an amount is dropped, and a low category confidence never holds a debit back |
 | `SmsAutoAddPathTest.kt` | 5 tests: six debit formats and three credit formats go from message to ledger row with no approval step, a mixed month keeps Spent and Income apart, and a message with no amount writes nothing |
+| `SmsHistoryEditTest.kt` | 6 tests: correcting an amount and direction moves the money between Spent and Income in one step, the history row shows the correction, deleting keeps the message and drops the ledger row, and a repeat delivery does not overwrite a correction |
 
 Most of these pin behaviour rather than measure quality: the classification cases are close paraphrases of the seeded sentences, and the parser cases are the app's own demo templates. `BankSmsClassifierEvalTest` is the one that measures accuracy on messages the model has not seen, and `BankSmsFormatsTest` is the one that fails if a real bank format stops parsing.
 
@@ -346,7 +347,7 @@ The labels are hand-written and the set is small, so read 85% as an indication r
 - **Accuracy on unseen messages is 85%.** Measured on the 60 hand-labelled messages described above, so it is an indication rather than a precise figure.
 - **Digit fragments pollute the bag of words.** `₹2,499.00` becomes `499` and `00`, and those tokens can outvote the merchant name. This is the cause of the one failing demo case.
 - **The reported confidence is clamped.** It never shows below 45%, so a genuinely uncertain prediction looks more certain than it is.
-- **Incoming SMS are recorded without asking.** The receiver accepts only known bank sender IDs and only messages that carry a debit or credit verb. Any message with a readable amount goes straight into Spent or Income: the wording decides which, the verb nearest the amount wins when a message mentions both, and an expense is the fallback when it cannot be told. Messages with no amount - OTPs, promotions, balance alerts - are dropped and kept nowhere. A bank whose sender ID is missing from the allowlist in `SmsReceiver.kt` is skipped, so that list needs extending for a bank it does not know. The rows on the Bank SMS screen are a history of what was added; correcting one from there is not wired up yet.
+- **Incoming SMS are recorded without asking.** The receiver accepts only known bank sender IDs and only messages that carry a debit or credit verb. Any message with a readable amount goes straight into Spent or Income: the wording decides which, the verb nearest the amount wins when a message mentions both, and an expense is the fallback when it cannot be told. Messages with no amount - OTPs, promotions, balance alerts - are dropped and kept nowhere. A bank whose sender ID is missing from the allowlist in `SmsReceiver.kt` is skipped, so that list needs extending for a bank it does not know. Each row on the Bank SMS screen opens an editor for the amount, the category and whether it was a spend or income, and can remove the ledger entry while leaving the message in the history.
 - **Corrections persist but are never pruned.** A category correction is added to `naive_bayes_state.json` in the app's files directory and replayed on top of the seeded data on the next launch. Changing the seeded training data does not clear that file, so a correction that has outlived its usefulness stays until the file is deleted.
 - **If OCR fails, a placeholder receipt is parsed** (a synthetic `STORE PURCHASE ₹250`) instead of showing an error, which can look like a real result.
 - **The database has no migrations.** It is version 1 with `exportSchema = false`, so any schema change needs a migration path or a wipe.

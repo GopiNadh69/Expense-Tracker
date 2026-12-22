@@ -115,6 +115,85 @@ class ExpenseRepository(
         }
     }
 
+    /** The row already kept for this message body, or null when it has never been seen. */
+    suspend fun findSmsLogByBody(body: String): SmsMessageLog? {
+        return try {
+            smsLogDao.findByBody(body)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    suspend fun linkSmsLog(logId: String, expenseId: String?): Result<Unit> {
+        return try {
+            smsLogDao.setExpenseLink(logId, expenseId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Corrects the ledger row a bank message produced. The amount, the category and the direction
+     * are written in one update, so a row can never sit in Spent carrying an income amount, and
+     * the totals move in the same step.
+     */
+    suspend fun updateSmsEntry(
+        log: SmsMessageLog,
+        amount: Double,
+        category: ExpenseCategory,
+        type: String
+    ): Result<Unit> {
+        return try {
+            if (amount <= 0.0) {
+                return Result.failure(IllegalArgumentException("An amount has to be more than zero."))
+            }
+            val expenseId = log.expenseId
+                ?: return Result.failure(IllegalStateException("This message has no ledger entry to change."))
+            val existing = expenseDao.getExpenseById(expenseId)
+                ?: return Result.failure(IllegalStateException("The ledger entry for this message is gone."))
+
+            expenseDao.updateExpense(
+                existing.copy(
+                    amount = amount,
+                    category = category.displayName,
+                    type = type,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+            // The history row shows what the ledger now holds, not what the SMS first said.
+            smsLogDao.updateParsed(log.id, amount, category.displayName, type)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Removes the ledger row a bank message produced. The message itself stays in the history
+     * with no ledger row attached, so nothing the app has seen disappears from the list.
+     */
+    suspend fun deleteSmsEntry(log: SmsMessageLog): Result<Unit> {
+        return try {
+            val expenseId = log.expenseId
+            if (expenseId != null) {
+                expenseDao.deleteExpenseById(expenseId)
+            }
+            smsLogDao.setExpenseLink(log.id, null)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun markSmsProcessed(logId: String): Result<Unit> {
         return try {
             smsLogDao.markProcessed(logId)
