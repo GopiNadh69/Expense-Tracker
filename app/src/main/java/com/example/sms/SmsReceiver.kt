@@ -30,12 +30,8 @@ class SmsReceiver : BroadcastReceiver() {
             // The body is never logged: it carries amounts, merchants and the card last four.
             Log.d("SmsReceiver", "Received SMS from $sender (${body.length} characters)")
 
-            // Only bank alerts are considered. Anything from an unknown sender is dropped before
-            // parsing, so personal texts, OTPs and spam never reach the SMS log or the ledger.
-            if (!isKnownBankSender(sender)) {
-                Log.d("SmsReceiver", "Ignoring SMS from unrecognised sender $sender")
-                return
-            }
+            // Nothing that does not read as a money movement is looked at any further. This is
+            // what keeps OTPs, balance updates and promotions out.
             if (!hasDebitOrCreditVerb(body)) {
                 Log.d("SmsReceiver", "Ignoring bank SMS with no debit/credit verb from $sender")
                 return
@@ -44,6 +40,18 @@ class SmsReceiver : BroadcastReceiver() {
             val classifier = NaiveBayesClassifier.getInstance(context)
             val parser = BankSmsParser(classifier)
             val parsed = parser.parse(body)
+
+            // The allowlist is the fast path, not the only way in. A bank missing from it used to
+            // lose its messages silently - APGB and a UPI debit worded "Sent" both went that way -
+            // so a header that looks like a bank and a body that carries a real amount is enough.
+            // Personal numbers and ordinary words are still refused.
+            if (!isBankAlertSender(sender, parsed.amount)) {
+                Log.d("SmsReceiver", "Ignoring SMS from unrecognised sender $sender")
+                return
+            }
+            if (!isKnownBankSender(sender)) {
+                Log.d("SmsReceiver", "Accepting a bank alert from a sender outside the allowlist")
+            }
             val repository = ExpenseRepository(context.applicationContext)
             val pendingResult = goAsync()
 
@@ -123,9 +131,44 @@ class SmsReceiver : BroadcastReceiver() {
             "INDUSB", "INDBK", "PNBBNK", "PNBSMS",
             "BOIIND", "CANARA", "CBINBK", "UNIONB",
             "FEDBNK", "RBLBNK", "BANDHN", "AUBANK",
+            // Regional rural banks. APGB is Andhra Pradesh Grameena Bank, which signs its
+            // messages "-APGBank"; APGVB is the Grameena Vikas Bank next to it.
+            "APGB", "APGBK", "APGBANK", "APGVB",
             "CITIBK", "HSBCIN", "SCBANK", "DBSBNK",
             "PAYTM", "PAYTMB", "PHONPE", "GOOGLP", "AMZNIN", "MOBIKW"
         )
+
+        /**
+         * Whether a message from this sender should be treated as a bank alert: either the sender
+         * is on the allowlist, or it looks like a bank header and the body carried a real amount.
+         * The second half is what stops a bank missing from the list losing its messages without
+         * a trace.
+         */
+        fun isBankAlertSender(rawSender: String?, parsedAmount: Double?): Boolean =
+            isKnownBankSender(rawSender) ||
+                (looksLikeBankHeader(rawSender) && parsedAmount != null && parsedAmount > 0.0)
+
+        /**
+         * Whether the sender looks like a bank's DLT header rather than a person: letters only,
+         * upper case, three to twelve of them, in any of the hyphen separated parts. It is only
+         * consulted for a sender that is not on the allowlist, and only together with a body that
+         * parses to an amount.
+         */
+        fun looksLikeBankHeader(rawSender: String?): Boolean {
+            if (rawSender.isNullOrBlank()) return false
+            val trimmed = rawSender.trim()
+            if (trimmed.startsWith("+")) return false
+            if (trimmed.all { it.isDigit() }) return false
+            // The case is the tell: a header arrives shouted ("AD-APGB", "HDFCBK"), a person's
+            // name does not, so "Rahul" is not a bank. Uppercasing before comparing threw that
+            // away and let any name through.
+            return trimmed.split('-', ' ', '.')
+                .map { it.trim() }
+                .filter { it.length >= 3 }
+                .any { part ->
+                    part.length <= 12 && part.all { it.isLetter() } && part.all { it.isUpperCase() }
+                }
+        }
 
         fun isKnownBankSender(rawSender: String?): Boolean {
             if (rawSender.isNullOrBlank()) return false

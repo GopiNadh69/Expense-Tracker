@@ -78,6 +78,15 @@ class SmsAutoAddPathTest {
         // The pair from a Kotak account on 22-12-26. The debit never said "debited", so the
         // receiver's own verb list dropped it before parsing while the credit, which says
         // "Received", went through. Both stay here so that cannot come back.
+        // Andhra Pradesh Grameena Bank, 22-12-26. The debit names both directions ("debited for
+        // Rs.40.00 ... and credited to VPA"), and the bank was not on the sender allowlist at all.
+        Case(
+            name = "APGB debit that also says credited",
+            sender = "AD-APGB",
+            body = "Your a/c no. XXXXXXXXXXXX9181 is debited for Rs.40.00 on 22/12/2026 16:42:12 and credited to VPA Q183098196@ybl (UPI Ref no 008795144010) -APGBank",
+            amount = 40.00,
+            type = "EXPENSE"
+        ),
         Case(
             name = "Kotak UPI debit worded as sent",
             sender = "AD-KOTAKB",
@@ -107,6 +116,14 @@ class SmsAutoAddPathTest {
             sender = "AD-ICICIB",
             body = "Your A/c XX1234 has been credited with Rs.500.00 on 22-12-26 by VPA friend@okhdfc.",
             amount = 500.00,
+            type = "INCOME"
+        ),
+        // "Rs.5/-" is a format nothing else in the corpus uses, and the balance comes after it.
+        Case(
+            name = "APGB credit written Rs.5/-",
+            sender = "AD-APGB",
+            body = "Dear Customer, An amount of Rs.5/- is credited in your A/c XXXX9181 on 22-12-2026, UPI Ref No:082167026956. At present A/c Balance is Rs.1048.29 -APGBank",
+            amount = 5.00,
             type = "INCOME"
         ),
         Case(
@@ -170,8 +187,8 @@ class SmsAutoAddPathTest {
 
         val totals = LedgerTotals.of(expenses)
 
-        assertEquals(5030.00, totals.spent, 0.01)
-        assertEquals(70501.00, totals.income, 0.01)
+        assertEquals(5070.00, totals.spent, 0.01)
+        assertEquals(70506.00, totals.income, 0.01)
     }
 
     @Test
