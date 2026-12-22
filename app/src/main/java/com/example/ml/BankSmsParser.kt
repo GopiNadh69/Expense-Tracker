@@ -2,6 +2,7 @@ package com.example.ml
 
 import com.example.model.ExpenseCategory
 import java.util.regex.Pattern
+import kotlin.math.abs
 
 data class ParsedBankMessage(
     val amount: Double?,
@@ -11,10 +12,7 @@ data class ParsedBankMessage(
     val predictedCategory: ExpenseCategory,
     val confidence: Double,
     val explanation: ClassificationExplanation,
-    val rawSms: String,
-    // False when the message names both a debit and a credit, so nothing but the wording says
-    // which way the money went. Those are never written to the ledger without a person looking.
-    val directionConfident: Boolean = true
+    val rawSms: String
 )
 
 data class BankSmsTemplate(
@@ -63,8 +61,11 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
     fun parse(smsText: String): ParsedBankMessage {
         val cleanText = smsText.trim()
 
-        // 1. Extract Amount, skipping any figure that is a balance or a remaining limit
+        // 1. Extract Amount, skipping any figure that is a balance or a remaining limit. Where
+        // the amount sits in the message is kept, because the debit or credit word next to it is
+        // the one that decides the direction.
         var extractedAmount: Double? = null
+        var amountAt: Int? = null
         for (pattern in amountPatterns) {
             val matcher = pattern.matcher(cleanText)
             while (matcher.find()) {
@@ -74,6 +75,7 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
                 val parsed = rawAmt?.toDoubleOrNull()
                 if (parsed != null && parsed > 0) {
                     extractedAmount = parsed
+                    amountAt = matcher.start(1)
                     break
                 }
             }
@@ -105,9 +107,8 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
         }
 
         // 4. Determine Type (Expense vs Income)
-        val direction = resolveDirection(cleanText)
-        val isIncome = direction.type == "INCOME"
-        val txType = direction.type
+        val txType = resolveDirection(cleanText, amountAt)
+        val isIncome = txType == "INCOME"
 
         // 5. Run Naive Bayes classification
         val explanation = classifier.classify(cleanText)
@@ -125,42 +126,61 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
             predictedCategory = finalCategory,
             confidence = explanation.confidence,
             explanation = explanation,
-            rawSms = cleanText,
-            directionConfident = direction.confident
+            rawSms = cleanText
         )
     }
 
     /**
-     * Which way the money went, and whether the wording actually says so.
+     * Which way the money went. There is no "cannot tell" answer: a message with an amount is
+     * either money out or money in, and the app has to pick one.
      *
      * Banks word a credit in more ways than "credited": "credit", "deposit", "received",
-     * "cashback", "reversed". Reading only the -ed forms sent real credits to Spent. A debit word
-     * does not make a message a debit on its own either - "cashback credited for the order you
-     * paid" is money coming in - so when both sides appear the earlier mention wins and the result
-     * is marked as not confident, which keeps it out of the ledger until someone approves it.
+     * "reversed". Reading only the -ed forms sent real credits to Spent. The debit side has the
+     * same problem in reverse - a UPI alert often says only "Sent Rs.280 to swiggy@ybl", with no
+     * "debited" in it at all - so "sent" counts as money leaving.
+     *
+     * When a message mentions both directions, the word nearest the amount wins, because that is
+     * the verb the amount belongs to: "Rs.450 debited at SWIGGY. A refund of Rs.50 will be
+     * credited in 3 days" is a spend, not a credit. With no word near enough to settle it the
+     * message is recorded as an expense, because a debit that never reaches the ledger
+     * understates the month while an income row that should have been a spend is visible and
+     * one tap from being corrected.
      */
-    private fun resolveDirection(text: String): Direction {
+    private fun resolveDirection(text: String, amountAt: Int?): String {
+        // Each replacement keeps the original length, so a position in `lower` is the same
+        // position in `text` and the distance to the amount still means something.
         // "Credit card" is a payment instrument, not a credit: it must not vote on direction.
         val lower = text.lowercase()
-            .replace("credit card", " ")
-            .replace("debit card", " ")
+            .replace("credit card", " ".repeat("credit card".length))
+            .replace("debit card", " ".repeat("debit card".length))
             // "received for order X" is a shop telling you it got your money, not money arriving.
-            .replace("received for", " ")
-        val debitAt = firstIndexOf(lower, DEBIT_WORDS)
-        val creditAt = firstIndexOf(lower, CREDIT_WORDS)
+            .replace("received for", " ".repeat("received for".length))
+
+        val debitAt = nearestIndexOf(lower, DEBIT_WORDS, amountAt)
+        val creditAt = nearestIndexOf(lower, CREDIT_WORDS, amountAt)
+
         return when {
-            debitAt == null && creditAt == null -> Direction("EXPENSE", confident = false)
-            creditAt == null -> Direction("EXPENSE", confident = true)
-            debitAt == null -> Direction("INCOME", confident = true)
-            debitAt < creditAt -> Direction("EXPENSE", confident = false)
-            else -> Direction("INCOME", confident = false)
+            creditAt == null -> "EXPENSE"
+            debitAt == null -> "INCOME"
+            amountAt == null -> if (debitAt < creditAt) "EXPENSE" else "INCOME"
+            abs(debitAt - amountAt) <= abs(creditAt - amountAt) -> "EXPENSE"
+            else -> "INCOME"
         }
     }
 
-    private fun firstIndexOf(text: String, words: List<String>): Int? =
-        words.map { text.indexOf(it) }.filter { it >= 0 }.minOrNull()
-
-    private data class Direction(val type: String, val confident: Boolean)
+    // Where a direction word sits, as a position in the message. Whole words only: "sent" must
+    // not be found inside "absent", and a plain substring search for "paid" hits the middle of
+    // longer words that say nothing about direction.
+    private fun nearestIndexOf(text: String, words: List<Pattern>, amountAt: Int?): Int? {
+        val positions = mutableListOf<Int>()
+        for (word in words) {
+            val matcher = word.matcher(text)
+            while (matcher.find()) positions.add(matcher.start())
+        }
+        if (positions.isEmpty()) return null
+        if (amountAt == null) return positions.minOrNull()
+        return positions.minByOrNull { abs(it - amountAt) }
+    }
 
     private fun cleanMerchantName(raw: String): String {
         return raw.replace(Regex("""(?i)\b(on|dated|ref|no|via|using|at|to|is|was)\b.*$"""), "")
@@ -169,17 +189,22 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
     }
 
     companion object {
-        // Words that mean money left the account.
-        private val DEBIT_WORDS = listOf(
+        // Words that mean money left the account. "Sent" and "paid to" are how a UPI debit is
+        // worded; without them a "Sent Rs.280 to swiggy@ybl" alert had no debit word at all and
+        // was held back as if the direction were unclear.
+        private val DEBIT_WORDS = words(
             "debited", "debit", "withdrawn", "withdrawal", "spent", "charged", "paid",
-            "purchase", "transferred to", "sent to"
+            "purchase", "sent", "paid to", "sent to", "transferred to"
         )
 
         // Words that mean money arrived.
-        private val CREDIT_WORDS = listOf(
+        private val CREDIT_WORDS = words(
             "credited", "credit", "deposited", "deposit", "received", "refund",
             "reversed", "salary", "stipend", "transferred from", "received from"
         )
+
+        private fun words(vararg forms: String): List<Pattern> =
+            forms.map { Pattern.compile("""\b${Pattern.quote(it)}\b""") }
 
         val PRESET_TEMPLATES = listOf(
             BankSmsTemplate(

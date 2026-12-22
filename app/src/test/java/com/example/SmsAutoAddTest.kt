@@ -1,19 +1,17 @@
 package com.example
 
 import com.example.data.LedgerTotals
-import com.example.data.SmsSettingsStore
 import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
 import com.example.model.ExpenseCategory
 import com.example.sms.SmsAutoAddPolicy
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * Covers the two things the Bank SMS feature has to get right without a person watching: a clean
- * message reaches the ledger on its own, and it reaches the section the debit or credit wording
- * says it belongs in. Anything uncertain has to stay pending instead.
+ * The rule itself: a bank message with an amount is recorded, a message without one is dropped,
+ * and the wording decides which section the amount lands in. Nothing here waits for approval.
  */
 class SmsAutoAddTest {
 
@@ -26,10 +24,10 @@ class SmsAutoAddTest {
         "Salary of ₹65,000.00 from INFOSYS TECHNOLOGIES has been credited to your A/c **9910."
 
     @Test
-    fun cleanDebit_isAutoAddedAndCountsTowardsSpentOnly() {
+    fun cleanDebit_isRecordedAndCountsTowardsSpentOnly() {
         val parsed = parser.parse(debitSms)
 
-        assertEquals(SmsAutoAddPolicy.Decision.AUTO_ADD, SmsAutoAddPolicy.decide(parsed, autoAddEnabled = true))
+        assertEquals(SmsAutoAddPolicy.Decision.AUTO_ADD, SmsAutoAddPolicy.decide(parsed))
 
         val expense = SmsAutoAddPolicy.toExpense(parsed, sender = "HDFCBK", notes = "test")
         assertEquals("EXPENSE", expense.type)
@@ -41,11 +39,11 @@ class SmsAutoAddTest {
     }
 
     @Test
-    fun cleanCredit_isAutoAddedAndCountsTowardsIncomeOnly() {
+    fun cleanCredit_isRecordedAndCountsTowardsIncomeOnly() {
         val parsed = parser.parse(creditSms)
 
         assertEquals("INCOME", parsed.type)
-        assertEquals(SmsAutoAddPolicy.Decision.AUTO_ADD, SmsAutoAddPolicy.decide(parsed, autoAddEnabled = true))
+        assertEquals(SmsAutoAddPolicy.Decision.AUTO_ADD, SmsAutoAddPolicy.decide(parsed))
 
         val expense = SmsAutoAddPolicy.toExpense(parsed, sender = "HDFCBK", notes = "test")
         assertEquals("INCOME", expense.type)
@@ -56,29 +54,45 @@ class SmsAutoAddTest {
     }
 
     @Test
-    fun lowConfidenceMessage_staysPending() {
-        val parsed = parser.parse(debitSms).copy(confidence = 0.40)
+    fun messageWithoutAnAmount_isDroppedAndWritesNothing() {
+        // An OTP, a promotion or a balance alert has no amount, so there is nothing to record
+        // and nothing is kept for later either.
+        val parsed = parser.parse("Get 10% cashback on HDFC Bank Credit Card spends this month.")
 
-        assertEquals(SmsAutoAddPolicy.Decision.REVIEW, SmsAutoAddPolicy.decide(parsed, autoAddEnabled = true))
+        assertNull(parsed.amount)
+        assertEquals(SmsAutoAddPolicy.Decision.DROP, SmsAutoAddPolicy.decide(parsed))
     }
 
     @Test
-    fun messageWithBothDirections_staysPending() {
-        // The wording names a debit and a credit, so only a person can say which one it is.
+    fun aLowCategoryConfidence_doesNotHoldADebitBack() {
+        // The category being uncertain is not a reason to lose the spend: a wrong category can be
+        // corrected, a missing debit cannot be noticed.
+        val parsed = parser.parse(debitSms).copy(confidence = 0.05)
+
+        assertEquals(SmsAutoAddPolicy.Decision.AUTO_ADD, SmsAutoAddPolicy.decide(parsed))
+    }
+
+    @Test
+    fun messageNamingBothDirections_isRecordedAsTheVerbNextToTheAmount() {
+        // "debited" belongs to the 450, "credited" to the 20 that comes back later.
         val parsed = parser.parse(
             "Rs.450.00 debited on 12-12-25. Rs.20.00 will be credited back as cashback on 20-12-25."
         )
 
-        assertTrue("Direction should not be marked confident", !parsed.directionConfident)
-        assertEquals(SmsAutoAddPolicy.Decision.REVIEW, SmsAutoAddPolicy.decide(parsed, autoAddEnabled = true))
+        assertEquals("EXPENSE", parsed.type)
+        assertEquals(SmsAutoAddPolicy.Decision.AUTO_ADD, SmsAutoAddPolicy.decide(parsed))
     }
 
     @Test
-    fun automaticModeOff_keepsEveryMessageForApproval() {
-        val parsed = parser.parse(debitSms)
+    fun theVerbAttachedToTheAmountBeatsAPassingMention() {
+        // The amount read here is the 20 that was credited; the debited 450 is only context.
+        val parsed = parser.parse(
+            "Rs.20.00 credited back as cashback on 20-12-25 for the order of Rs.450.00 debited on 12-12-25."
+        )
 
-        assertEquals(SmsAutoAddPolicy.Decision.REVIEW, SmsAutoAddPolicy.decide(parsed, autoAddEnabled = false))
-        assertTrue(SmsSettingsStore.AUTO_ADD_CONFIDENCE_THRESHOLD > 0.0)
+        assertEquals(20.00, parsed.amount ?: 0.0, 0.01)
+        assertEquals("INCOME", parsed.type)
+        assertEquals(SmsAutoAddPolicy.Decision.AUTO_ADD, SmsAutoAddPolicy.decide(parsed))
     }
 
     @Test
@@ -88,6 +102,6 @@ class SmsAutoAddTest {
 
         assertEquals("INCOME", parsed.type)
         assertEquals(ExpenseCategory.INCOME, parsed.predictedCategory)
-        assertEquals(SmsAutoAddPolicy.Decision.AUTO_ADD, SmsAutoAddPolicy.decide(parsed, autoAddEnabled = true))
+        assertEquals(SmsAutoAddPolicy.Decision.AUTO_ADD, SmsAutoAddPolicy.decide(parsed))
     }
 }

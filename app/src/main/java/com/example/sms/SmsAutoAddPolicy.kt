@@ -1,31 +1,30 @@
 package com.example.sms
 
-import com.example.data.SmsSettingsStore
 import com.example.ml.ParsedBankMessage
 import com.example.model.Expense
 
 /**
- * What happens to a bank SMS after it has been parsed: written to the ledger on its own, or held
- * on the Bank SMS screen for the user to approve.
+ * What happens to a bank SMS once it has been parsed.
  *
- * Automatic covers the ordinary case - a readable amount, a category the classifier is sure of,
- * and wording that says plainly whether the money left or arrived. Everything else keeps the
- * approve control it had before. Plain Kotlin so the rule is testable without Android.
+ * There is no approval step. A message that gives a readable amount is written to the ledger as
+ * a spend or as income, whichever way its wording says the money went. A message with no amount
+ * - an OTP, a promotion, a balance update - is dropped, and nothing about it is kept.
+ *
+ * This used to hold uncertain messages on the Bank SMS screen for the user to approve, with a
+ * confidence threshold deciding which ones. That was the wrong shape for the feature: approving
+ * every alert by hand is exactly what made it useless in normal use, and a debit that sat waiting
+ * for approval silently made the month look cheaper than it was. A row that lands in the wrong
+ * category can be fixed; a row that never lands cannot be noticed at all.
+ *
+ * Plain Kotlin so the rule is testable without Android.
  */
 object SmsAutoAddPolicy {
 
-    enum class Decision { AUTO_ADD, REVIEW }
+    enum class Decision { AUTO_ADD, DROP }
 
-    fun decide(
-        parsed: ParsedBankMessage,
-        autoAddEnabled: Boolean,
-        confidenceThreshold: Double = SmsSettingsStore.AUTO_ADD_CONFIDENCE_THRESHOLD
-    ): Decision {
-        if (!autoAddEnabled) return Decision.REVIEW
-        val amount = parsed.amount ?: return Decision.REVIEW
-        if (amount <= 0.0) return Decision.REVIEW
-        if (!parsed.directionConfident) return Decision.REVIEW
-        if (parsed.confidence < confidenceThreshold) return Decision.REVIEW
+    fun decide(parsed: ParsedBankMessage): Decision {
+        val amount = parsed.amount ?: return Decision.DROP
+        if (amount <= 0.0) return Decision.DROP
         return Decision.AUTO_ADD
     }
 
