@@ -75,23 +75,24 @@ class SmsAutoAddPathTest {
             amount = 250.00,
             type = "EXPENSE"
         ),
-        // The pair from a Kotak account on 22-12-26. The debit never said "debited", so the
-        // receiver's own verb list dropped it before parsing while the credit, which says
-        // "Received", went through. Both stay here so that cannot come back.
-        // Andhra Pradesh Grameena Bank, 22-12-26. The debit names both directions ("debited for
-        // Rs.40.00 ... and credited to VPA"), and the bank was not on the sender allowlist at all.
+        // The four shapes that broke in the field, written with invented values. The debit that
+        // names both directions ("debited for Rs.42.00 ... and credited to VPA") came from a bank
+        // that was not on the sender allowlist. The debit worded "Sent" was dropped by the
+        // receiver's own verb list, which never had "sent" in it, while the credit saying
+        // "Received" went through. The credit that writes "Rs.7/-" puts a balance right after the
+        // amount. All four stay here so none of them can come back.
         Case(
             name = "APGB debit that also says credited",
             sender = "AD-APGB",
-            body = "Your a/c no. XXXXXXXXXXXX9181 is debited for Rs.40.00 on 22/12/2026 16:42:12 and credited to VPA Q183098196@ybl (UPI Ref no 008795144010) -APGBank",
-            amount = 40.00,
+            body = "Your a/c no. XXXXXXXXXXXX1234 is debited for Rs.42.00 on 05/01/2026 09:15:00 and credited to VPA samplepayee@ybl (UPI Ref no 000000000001) -APGBank",
+            amount = 42.00,
             type = "EXPENSE"
         ),
         Case(
             name = "Kotak UPI debit worded as sent",
             sender = "AD-KOTAKB",
-            body = "Sent Rs.1.00 from Kotak Bank A/c X2380 to VINAY HANUMA SAI Vinay Hanuma VOLETI on 22-12-26. UPI Ref 168339404374. Not done by you? Tap https://kotak.bank.in/KBANKT/Fraud",
-            amount = 1.00,
+            body = "Sent Rs.3.00 from Kotak Bank A/c X1234 to SAMPLE PAYEE Sample Payee on 05-01-26. UPI Ref 000000000003. Not done by you? Tap https://kotak.bank.in/KBANKT/Fraud",
+            amount = 3.00,
             type = "EXPENSE"
         )
     )
@@ -120,17 +121,17 @@ class SmsAutoAddPathTest {
         ),
         // "Rs.5/-" is a format nothing else in the corpus uses, and the balance comes after it.
         Case(
-            name = "APGB credit written Rs.5/-",
+            name = "APGB credit written with the slash-dash amount",
             sender = "AD-APGB",
-            body = "Dear Customer, An amount of Rs.5/- is credited in your A/c XXXX9181 on 22-12-2026, UPI Ref No:082167026956. At present A/c Balance is Rs.1048.29 -APGBank",
-            amount = 5.00,
+            body = "Dear Customer, An amount of Rs.7/- is credited in your A/c XXXX1234 on 05-01-2026, UPI Ref No:000000000002. At present A/c Balance is Rs.5000.00 -APGBank",
+            amount = 7.00,
             type = "INCOME"
         ),
         Case(
             name = "Kotak UPI credit",
             sender = "AD-KOTAKB",
-            body = "Received Rs.1.00 in your Kotak Bank AC 2380 from VINAY HANUMA SAI Vinay Hanuma VOLETI on 22-12-26.UPI Ref:008808350638",
-            amount = 1.00,
+            body = "Received Rs.3.00 in your Kotak Bank AC 1234 from SAMPLE PAYEE Sample Payee on 05-01-26.UPI Ref:000000000004",
+            amount = 3.00,
             type = "INCOME"
         )
     )
@@ -187,8 +188,8 @@ class SmsAutoAddPathTest {
 
         val totals = LedgerTotals.of(expenses)
 
-        assertEquals(5070.00, totals.spent, 0.01)
-        assertEquals(70506.00, totals.income, 0.01)
+        assertEquals(5074.00, totals.spent, 0.01)
+        assertEquals(70510.00, totals.income, 0.01)
     }
 
     @Test
