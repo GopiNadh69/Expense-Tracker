@@ -212,7 +212,7 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
          *
          * It reads the same two lists the direction step reads, on purpose. The receiver used to
          * keep its own copy, that copy fell behind, and a UPI debit worded "Sent Rs.1.00 from
-         * Kotak Bank A/c X2380 to ..." was dropped there before the parser ever saw it - while
+         * Kotak Bank A/c X1234 to ..." was dropped there before the parser ever saw it - while
          * the matching credit, which says "Received", went straight through.
          */
         fun mentionsMoneyMovement(text: String): Boolean {

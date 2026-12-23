@@ -81,37 +81,36 @@ class SmsReceiverPathTest {
             280.00,
             "EXPENSE"
         ),
-        // The exact pair from a Kotak account on 22-12-26: one credit that was recorded and one
-        // debit that was not. The debit says "Sent", the credit says "Received", and only the
-        // second was on the receiver's own list of words.
-        // Andhra Pradesh Grameena Bank: a debit that names both directions and a credit written
-        // "Rs.5/-". The header was not on the allowlist.
+        // The pairs that broke in the field, with invented values: a Kotak credit that was
+        // recorded and the matching debit that was not, because only "Received" was on the
+        // receiver's own list of words; and an APGB debit that names both directions with a
+        // credit written "Rs.7/-", from a header that was not on the allowlist at all.
         Case(
             "APGB debit",
             "AD-APGB",
-            "Your a/c no. XXXXXXXXXXXX9181 is debited for Rs.40.00 on 22/12/2026 16:42:12 and credited to VPA Q183098196@ybl (UPI Ref no 008795144010) -APGBank",
-            40.00,
+            "Your a/c no. XXXXXXXXXXXX1234 is debited for Rs.42.00 on 05/01/2026 09:15:00 and credited to VPA samplepayee@ybl (UPI Ref no 000000000001) -APGBank",
+            42.00,
             "EXPENSE"
         ),
         Case(
             "APGB credit",
             "AD-APGB",
-            "Dear Customer, An amount of Rs.5/- is credited in your A/c XXXX9181 on 22-12-2026, UPI Ref No:082167026956. At present A/c Balance is Rs.1048.29 -APGBank",
-            5.00,
+            "Dear Customer, An amount of Rs.7/- is credited in your A/c XXXX1234 on 05-01-2026, UPI Ref No:000000000002. At present A/c Balance is Rs.5000.00 -APGBank",
+            7.00,
             "INCOME"
         ),
         Case(
             "Kotak UPI debit",
             "AD-KOTAKB",
-            "Sent Rs.1.00 from Kotak Bank A/c X2380 to VINAY HANUMA SAI Vinay Hanuma VOLETI on 22-12-26. UPI Ref 168339404374. Not done by you? Tap https://kotak.bank.in/KBANKT/Fraud",
-            1.00,
+            "Sent Rs.3.00 from Kotak Bank A/c X1234 to SAMPLE PAYEE Sample Payee on 05-01-26. UPI Ref 000000000003. Not done by you? Tap https://kotak.bank.in/KBANKT/Fraud",
+            3.00,
             "EXPENSE"
         ),
         Case(
             "Kotak UPI credit",
             "AD-KOTAKB",
-            "Received Rs.1.00 in your Kotak Bank AC 2380 from VINAY HANUMA SAI Vinay Hanuma VOLETI on 22-12-26.UPI Ref:008808350638",
-            1.00,
+            "Received Rs.3.00 in your Kotak Bank AC 1234 from SAMPLE PAYEE Sample Payee on 05-01-26.UPI Ref:000000000004",
+            3.00,
             "INCOME"
         ),
         Case(
@@ -164,11 +163,11 @@ class SmsReceiverPathTest {
         val totals = LedgerTotals.of(expenses)
         assertEquals(
             "debits land in Spent",
-            450.00 + 1850.00 + 699.00 + 1500.00 + 280.00 + 1.00 + 40.00,
+            450.00 + 1850.00 + 699.00 + 1500.00 + 280.00 + 3.00 + 42.00,
             totals.spent,
             0.01
         )
-        assertEquals("credits land in Income", 2000.00 + 1.00 + 5.00, totals.income, 0.01)
+        assertEquals("credits land in Income", 2000.00 + 3.00 + 7.00, totals.income, 0.01)
     }
 
     @Test
@@ -186,7 +185,7 @@ class SmsReceiverPathTest {
         )
         assertFalse(
             "a personal number is never a bank alert",
-            SmsReceiver.isBankAlertSender("+919392602187", 40.00)
+            SmsReceiver.isBankAlertSender("+919876543210", 40.00)
         )
         assertFalse(
             "and neither is an ordinary name",
@@ -214,13 +213,13 @@ class SmsReceiverPathTest {
         assertTrue(
             "a UPI debit that says only Sent reaches the parser",
             SmsReceiver.hasDebitOrCreditVerb(
-                "Sent Rs.1.00 from Kotak Bank A/c X2380 to VINAY HANUMA SAI on 22-12-26. UPI Ref 168339404374."
+                "Sent Rs.3.00 from Kotak Bank A/c X1234 to SAMPLE PAYEE on 05-01-26. UPI Ref 000000000003."
             )
         )
         assertTrue(
             "and so does the matching credit",
             SmsReceiver.hasDebitOrCreditVerb(
-                "Received Rs.1.00 in your Kotak Bank AC 2380 from VINAY HANUMA SAI on 22-12-26."
+                "Received Rs.3.00 in your Kotak Bank AC 1234 from SAMPLE PAYEE on 05-01-26."
             )
         )
     }

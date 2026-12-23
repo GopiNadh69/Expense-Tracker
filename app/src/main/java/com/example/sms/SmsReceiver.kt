@@ -188,7 +188,7 @@ class SmsReceiver : BroadcastReceiver() {
          *
          * The words live in [BankSmsParser] now, next to the ones that decide direction. This
          * list used to be a copy, and it was missing "sent": a Kotak UPI debit worded "Sent
-         * Rs.1.00 from Kotak Bank A/c X2380 to ..." was dropped here and never reached the parser,
+         * Rs.1.00 from Kotak Bank A/c X1234 to ..." was dropped here and never reached the parser,
          * while the credit saying "Received" was recorded.
          */
         fun hasDebitOrCreditVerb(body: String): Boolean = BankSmsParser.mentionsMoneyMovement(body)
