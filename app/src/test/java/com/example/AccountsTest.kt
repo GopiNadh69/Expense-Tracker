@@ -1,0 +1,330 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.AccountStore
+import com.example.data.AccountsResolver
+import com.example.data.BankAccount
+import com.example.model.Expense
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The accounts behind the balance card: how a message finds its account, what happens to one that
+ * names none, and what the total does with accounts that have no figure.
+ *
+ * Every message and account below is invented for the test. No real bank message, account fragment
+ * or balance appears here.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AccountsTest {
+
+    private fun expense(amount: Double, type: String, source: String = "MANUAL") =
+        Expense(amount = amount, type = type, source = source)
+
+    private fun account(
+        id: String,
+        label: String,
+        lastFour: String? = null,
+        manual: Double? = null,
+        manualAt: Long? = null,
+        stated: Double? = null,
+        statedAt: Long? = null,
+        starting: Double? = null
+    ) = BankAccount(
+        id = id,
+        label = label,
+        lastFour = lastFour,
+        manualAmount = manual,
+        manualAtMillis = manualAt,
+        statedAmount = stated,
+        statedAtMillis = statedAt,
+        startingAmount = starting
+    )
+
+    private fun store(): AccountStore =
+        AccountStore(ApplicationProvider.getApplicationContext<Context>())
+
+    // ---- The total the card shows -------------------------------------------------------------
+
+    @Test
+    fun twoAccountsAddUp() {
+        val view = AccountsResolver.resolve(
+            accounts = listOf(
+                account("a", "HDFC ••0001", stated = 5000.00, statedAt = 1_000L),
+                account("b", "Kotak ••0002", stated = 2500.00, statedAt = 2_000L)
+            ),
+            expenses = emptyList()
+        )
+
+        assertEquals(7500.00, view.total!!, 0.01)
+        assertEquals(2, view.rows.size)
+    }
+
+    @Test
+    fun anAccountWithNoBalanceDoesNotCountTowardsTheTotal() {
+        val view = AccountsResolver.resolve(
+            accounts = listOf(
+                account("a", "HDFC ••0001", stated = 5000.00, statedAt = 1_000L),
+                account("b", "New account")
+            ),
+            expenses = emptyList()
+        )
+
+        assertEquals("an unknown account is not a zero", 5000.00, view.total!!, 0.01)
+        assertEquals(AccountsResolver.Source.NONE, view.rows[1].source)
+        assertNull(view.rows[1].amount)
+    }
+
+    @Test
+    fun withNoFigureAnywhereTheTotalIsNothingRatherThanZero() {
+        val view = AccountsResolver.resolve(
+            accounts = listOf(account("a", "HDFC ••0001"), account("b", "Kotak ••0002")),
+            expenses = listOf(expense(450.00, "EXPENSE"))
+        )
+
+        assertNull(view.total)
+        assertEquals(AccountsResolver.Source.NONE, view.totalSource)
+    }
+
+    @Test
+    fun theTotalIsDatedByItsStalestAccount() {
+        val view = AccountsResolver.resolve(
+            accounts = listOf(
+                account("a", "HDFC ••0001", stated = 5000.00, statedAt = 1_000L),
+                account("b", "Kotak ••0002", stated = 2500.00, statedAt = 5_000L)
+            ),
+            expenses = emptyList()
+        )
+
+        assertEquals(1_000L, view.totalAsOfMillis!!)
+    }
+
+    @Test
+    fun aTypedBalanceBeatsAMessageBalanceAndIsDatedWhenTyped() {
+        val view = AccountsResolver.resolve(
+            accounts = listOf(
+                account("a", "HDFC ••0001", manual = 9000.00, manualAt = 7_000L, stated = 5000.00, statedAt = 1_000L)
+            ),
+            expenses = emptyList()
+        )
+
+        assertEquals(AccountsResolver.Source.MANUAL, view.rows[0].source)
+        assertEquals(9000.00, view.total!!, 0.01)
+        assertEquals(7_000L, view.totalAsOfMillis!!)
+    }
+
+    @Test
+    fun clearingATypedBalanceFallsBackToTheMessageFigure() {
+        val view = AccountsResolver.resolve(
+            accounts = listOf(account("a", "HDFC ••0001", stated = 5000.00, statedAt = 1_000L)),
+            expenses = emptyList()
+        )
+
+        assertEquals(AccountsResolver.Source.MESSAGE, view.rows[0].source)
+        assertEquals(5000.00, view.total!!, 0.01)
+    }
+
+    @Test
+    fun oneAccountOnAStartingBalanceIsEstimatedFromTheLedger() {
+        val view = AccountsResolver.resolve(
+            accounts = listOf(account("a", "My account", starting = 10000.00)),
+            expenses = listOf(
+                expense(1200.00, "EXPENSE"),
+                expense(5000.00, "INCOME"),
+                expense(65000.00, "INCOME", source = AccountsResolver.SAMPLE_SOURCE)
+            )
+        )
+
+        assertEquals(AccountsResolver.Source.ESTIMATED, view.totalSource)
+        assertEquals("demo rows never move the estimate", 13800.00, view.total!!, 0.01)
+    }
+
+    // ---- Matching a message to an account -----------------------------------------------------
+
+    @Test
+    fun aMessageWithALastFourFindsItsAccount() {
+        val store = store()
+        store.addAccount("HDFC savings", "0001", null)
+
+        assertTrue(
+            store.recordMessage(
+                sender = "AD-SAMPLEB",
+                lastFour = "0001",
+                body = "Rs.450.00 debited from A/c XX0001 on 05-01-26. Avl Bal Rs.5,000.00",
+                atMillis = 1_000L
+            )
+        )
+
+        val account = store.accounts().first { it.lastFour == "0001" }
+        assertEquals(5000.00, account.statedAmount!!, 0.01)
+        assertEquals(1_000L, account.statedAtMillis!!)
+        assertTrue("nothing was left unsure", store.pending().isEmpty())
+    }
+
+    @Test
+    fun aMessageWithANewLastFourGetsItsOwnAccount() {
+        val store = store()
+
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0042",
+            body = "Rs.40.00 debited from A/c XX0042 on 05-01-26. Avl Bal Rs.1,250.00",
+            atMillis = 1_000L
+        )
+
+        val created = store.accounts().single()
+        assertEquals("0042", created.lastFour)
+        assertEquals(1250.00, created.statedAmount!!, 0.01)
+    }
+
+    @Test
+    fun aMessageThatNamesNoAccountIsHeldRatherThanGuessed() {
+        val store = store()
+
+        store.recordMessage(
+            sender = "AD-NOACCT",
+            lastFour = null,
+            body = "Rs.40.00 debited on 05-01-26. Avl Bal Rs.1,250.00",
+            atMillis = 1_000L
+        )
+
+        assertTrue("no account was invented", store.accounts().isEmpty())
+        val waiting = store.pending().single()
+        assertEquals("AD-NOACCT", waiting.sender)
+        assertEquals(1250.00, waiting.amount, 0.01)
+    }
+
+    @Test
+    fun assigningASenderMovesItsBalanceAndIsRemembered() {
+        val store = store()
+        val target = store.addAccount("Kotak ••0002", "0002", null)!!
+        store.recordMessage(
+            sender = "AD-NOACCT",
+            lastFour = null,
+            body = "Rs.40.00 debited on 05-01-26. Avl Bal Rs.1,250.00",
+            atMillis = 1_000L
+        )
+
+        store.assignSender("AD-NOACCT", target.id)
+
+        val assigned = store.accounts().first { it.id == target.id }
+        assertEquals(1250.00, assigned.statedAmount!!, 0.01)
+        assertTrue("the waiting balance was used up", store.pending().isEmpty())
+
+        // A later message from the same sender now maps on its own.
+        store.recordMessage(
+            sender = "AD-NOACCT",
+            lastFour = null,
+            body = "Rs.20.00 debited on 06-01-26. Avl Bal Rs.1,230.00",
+            atMillis = 2_000L
+        )
+        val updated = store.accounts().first { it.id == target.id }
+        assertEquals(1230.00, updated.statedAmount!!, 0.01)
+        assertTrue("and nothing new was left unsure", store.pending().isEmpty())
+    }
+
+    @Test
+    fun anOlderMessageNeverRollsTheBalanceBack() {
+        val store = store()
+        store.addAccount("HDFC savings", "0001", null)
+
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0001",
+            body = "Rs.20.00 debited on 06-01-26. Avl Bal Rs.5,000.00",
+            atMillis = 2_000L
+        )
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0001",
+            body = "Rs.20.00 debited on 05-01-26. Avl Bal Rs.4,000.00",
+            atMillis = 1_000L
+        )
+
+        val account = store.accounts().first { it.lastFour == "0001" }
+        assertEquals(5000.00, account.statedAmount!!, 0.01)
+        assertEquals(2_000L, account.statedAtMillis!!)
+    }
+
+    @Test
+    fun aMessageWithNoBalanceChangesNothing() {
+        val store = store()
+        store.addAccount("HDFC savings", "0001", null)
+
+        assertFalse(
+            store.recordMessage(
+                sender = "AD-SAMPLEB",
+                lastFour = "0001",
+                body = "Rs.280.00 paid to sample@ybl via UPI. Ref no 000000000009.",
+                atMillis = 1_000L
+            )
+        )
+        assertNull(store.accounts().single().statedAmount)
+    }
+
+    // ---- Accounts added and edited by hand ----------------------------------------------------
+
+    @Test
+    fun anAccountAddedByHandKeepsItsBalanceAndLastFour() {
+        val store = store()
+
+        val created = store.addAccount("SBI salary", "0003", 7250.00)!!
+
+        val saved = store.accounts().first { it.id == created.id }
+        assertEquals("0003", saved.lastFour)
+        assertEquals(7250.00, saved.manualAmount!!, 0.01)
+        assertTrue("a typed figure is dated", saved.manualAtMillis != null)
+    }
+
+    @Test
+    fun clearingATypedBalanceLeavesTheMessageFigureInPlace() {
+        val store = store()
+        val created = store.addAccount("HDFC savings", "0001", 9000.00)!!
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0001",
+            body = "Rs.450.00 debited from A/c XX0001 on 05-01-26. Avl Bal Rs.5,000.00",
+            atMillis = 1_000L
+        )
+
+        store.clearManualBalance(created.id)
+
+        val saved = store.accounts().first { it.id == created.id }
+        assertNull(saved.manualAmount)
+        assertEquals(5000.00, saved.statedAmount!!, 0.01)
+    }
+
+    @Test
+    fun theListStopsAtTheAgreedSixAccounts() {
+        val store = store()
+
+        repeat(6) { index ->
+            assertTrue(store.addAccount("Account $index", null, null) != null)
+        }
+
+        assertEquals(6, AccountStore.MAX_ACCOUNTS)
+        assertEquals(6, store.accounts().size)
+        assertNull("the seventh is refused rather than growing the list", store.addAccount("Account 7", null, null))
+        assertEquals(6, store.accounts().size)
+    }
+
+    @Test
+    fun theStartingBalanceLandsOnTheFirstAccount() {
+        val store = store()
+
+        store.startWithStartingBalance(12000.00)
+
+        val created = store.accounts().single()
+        assertEquals("My account", created.label)
+        assertEquals(12000.00, created.startingAmount!!, 0.01)
+        assertTrue(store.hasAskedForStartingBalance())
+    }
+}

@@ -38,9 +38,15 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.data.BalanceResolver
+import com.example.data.AccountStore
+import com.example.data.AccountsResolver
+import com.example.data.BankAccount
+import com.example.data.PendingBalance
 import com.example.model.Expense
+import com.example.ui.components.AccountsSheet
+import com.example.ui.components.AddAccountDialog
 import com.example.ui.components.AddEditExpenseSheet
+import com.example.ui.components.AssignAccountDialog
 import com.example.ui.components.BackupRestoreDialog
 import com.example.ui.components.ClearAllConfirmationDialog
 import com.example.ui.components.SetBalanceDialog
@@ -88,6 +94,11 @@ fun MainAppScaffold() {
     var isClearAllDialogOpen by remember { mutableStateOf(false) }
     var isBackupRestoreDialogOpen by remember { mutableStateOf(false) }
     var isBalanceDialogOpen by remember { mutableStateOf(false) }
+    var isAccountsSheetOpen by remember { mutableStateOf(false) }
+    var isAddAccountDialogOpen by remember { mutableStateOf(false) }
+    var balanceAccountId by remember { mutableStateOf<String?>(null) }
+    var pendingAssignment by remember { mutableStateOf<PendingBalance?>(null) }
+    var assignSenderTo by remember { mutableStateOf<PendingBalance?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.statusNotification) {
@@ -221,7 +232,16 @@ fun MainAppScaffold() {
                         onNavigateToOcr = { currentScreen = AppScreen.RECEIPT_OCR },
                         onRequestClearAll = { isClearAllDialogOpen = true },
                         onRequestBackupRestore = { isBackupRestoreDialogOpen = true },
-                        onBalanceClicked = { isBalanceDialogOpen = true }
+                        onBalanceClicked = {
+                            when {
+                                state.accounts.isEmpty() -> isAddAccountDialogOpen = true
+                                state.accounts.size == 1 && state.pendingBalances.isEmpty() -> {
+                                    balanceAccountId = state.accounts.first().account.id
+                                    isBalanceDialogOpen = true
+                                }
+                                else -> isAccountsSheetOpen = true
+                            }
+                        }
                     )
                 }
                 AppScreen.TRANSACTIONS -> {
@@ -360,20 +380,85 @@ fun MainAppScaffold() {
                 )
             }
 
-            // Tapping the balance card sets or corrects the figure by hand.
+            // Tapping the balance card sets or corrects a figure by hand. With one account and
+            // nothing waiting to be assigned it goes straight to the same dialog as before; with
+            // several it opens the breakdown first.
             if (isBalanceDialogOpen) {
+                val row = state.accounts.firstOrNull { it.account.id == balanceAccountId }
                 SetBalanceDialog(
-                    currentAmount = state.balanceAmount,
-                    canClear = state.balanceSource == BalanceResolver.Source.MANUAL,
+                    currentAmount = row?.amount ?: state.balanceAmount,
+                    canClear = row?.source == AccountsResolver.Source.MANUAL,
                     onSave = { amount ->
-                        viewModel.setManualBalance(amount)
+                        balanceAccountId?.let { id -> viewModel.setManualBalance(id, amount) }
                         isBalanceDialogOpen = false
                     },
                     onClear = {
-                        viewModel.clearManualBalance()
+                        balanceAccountId?.let { id -> viewModel.clearManualBalance(id) }
                         isBalanceDialogOpen = false
                     },
-                    onDismiss = { isBalanceDialogOpen = false }
+                    onAddAnotherAccount = {
+                        isBalanceDialogOpen = false
+                        isAddAccountDialogOpen = true
+                    },
+                    onDismiss = { isBalanceDialogOpen = false },
+                    accountLabel = row?.account?.label?.takeIf { state.accounts.size > 1 },
+                    canAddAccount = state.accounts.size < AccountStore.MAX_ACCOUNTS
+                )
+            }
+
+            if (isAccountsSheetOpen) {
+                AccountsSheet(
+                    rows = state.accounts,
+                    pending = state.pendingBalances,
+                    total = state.balanceAmount,
+                    onAccountClicked = { account: BankAccount ->
+                        balanceAccountId = account.id
+                        isAccountsSheetOpen = false
+                        isBalanceDialogOpen = true
+                    },
+                    onPendingClicked = { waiting: PendingBalance ->
+                        assignSenderTo = waiting
+                        isAccountsSheetOpen = false
+                    },
+                    onAddAccount = {
+                        isAccountsSheetOpen = false
+                        isAddAccountDialogOpen = true
+                    },
+                    onDismiss = { isAccountsSheetOpen = false }
+                )
+            }
+
+            if (isAddAccountDialogOpen) {
+                AddAccountDialog(
+                    onSave = { label, lastFour, balance ->
+                        val newId = viewModel.addAccount(label, lastFour, balance)
+                        isAddAccountDialogOpen = false
+                        val waiting = pendingAssignment
+                        if (newId != null && waiting != null) {
+                            viewModel.assignSender(waiting.sender, newId)
+                            pendingAssignment = null
+                        }
+                    },
+                    onDismiss = { isAddAccountDialogOpen = false }
+                )
+            }
+
+            assignSenderTo?.let { waiting ->
+                AssignAccountDialog(
+                    sender = waiting.sender,
+                    amount = waiting.amount,
+                    accounts = state.accounts.map { it.account },
+                    onAssign = { accountId ->
+                        viewModel.assignSender(waiting.sender, accountId)
+                        assignSenderTo = null
+                    },
+                    onAddAccount = {
+                        assignSenderTo = null
+                        pendingAssignment = waiting
+                        isAddAccountDialogOpen = true
+                    },
+                    onDismiss = { assignSenderTo = null },
+                    canAddAccount = state.accounts.size < AccountStore.MAX_ACCOUNTS
                 )
             }
 

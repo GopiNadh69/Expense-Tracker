@@ -1,0 +1,38 @@
+package com.example.data
+
+/**
+ * One bank account the dashboard keeps a balance for.
+ *
+ * Three figures can sit on an account, in order of trust: a balance the user typed, a balance a
+ * bank message stated, and the starting balance entered when the app first opened. Only the first
+ * two are dated; the starting figure is a beginning, not an observation.
+ */
+data class BankAccount(
+    val id: String,
+    val label: String,
+    val lastFour: String? = null,
+    val manualAmount: Double? = null,
+    val manualAtMillis: Long? = null,
+    val statedAmount: Double? = null,
+    val statedAtMillis: Long? = null,
+    val startingAmount: Double? = null
+) {
+    /** Whether anything at all is known about what is in this account. */
+    fun hasFigure(): Boolean =
+        manualAmount != null || statedAmount != null || startingAmount != null
+
+    /** When this account was last heard about, from a message or from the user. */
+    fun lastSeenMillis(): Long? =
+        listOfNotNull(statedAtMillis, manualAtMillis).maxOrNull()
+}
+
+/**
+ * A balance a bank message stated that could not be tied to an account, because the message named
+ * no account and its sender has not been assigned to one yet. It is held here rather than dropped
+ * and rather than guessed at.
+ */
+data class PendingBalance(
+    val sender: String,
+    val amount: Double,
+    val atMillis: Long
+)
