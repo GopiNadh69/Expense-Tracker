@@ -32,7 +32,7 @@ import com.example.data.BankAccount
 @Composable
 fun AssignAccountDialog(
     sender: String,
-    amount: Double,
+    amountText: String,
     accounts: List<BankAccount>,
     onAssign: (accountId: String) -> Unit,
     onAddAccount: () -> Unit,
@@ -49,7 +49,7 @@ fun AssignAccountDialog(
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    text = "${balanceAmountText(amount)} from $sender",
+                    text = "$amountText from $sender",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold
                 )

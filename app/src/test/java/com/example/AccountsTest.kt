@@ -200,6 +200,59 @@ class AccountsTest {
         val waiting = store.pending().single()
         assertEquals("AD-NOACCT", waiting.sender)
         assertEquals(1250.00, waiting.amount, 0.01)
+        assertTrue("a stated balance is not a movement", waiting.isStatedBalance)
+    }
+
+    @Test
+    fun anAmountThatCannotBePlacedWaitsInsteadOfVanishing() {
+        val store = store()
+        store.addAccount("Kotak ••0002", "0002", null)
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0002",
+            body = "Rs.20.00 debited from A/c XX0002 on 05-01-26. Avl Bal Rs.1,000.00",
+            atMillis = 1_000L
+        )
+
+        // A credit that names no account and comes from a sender nobody has assigned. It used to
+        // reach the ledger and nowhere else; now it waits here.
+        store.recordMessage(
+            sender = "AD-NOACCT",
+            lastFour = null,
+            body = "Rs.40.00 credited on 06-01-26. UPI Ref 000000000031.",
+            atMillis = 2_000L,
+            amount = 40.00,
+            isIncome = true
+        )
+
+        val waiting = store.pending().single()
+        assertEquals(40.00, waiting.amount, 0.01)
+        assertFalse("a movement is not a balance", waiting.isStatedBalance)
+        assertEquals("and it has not touched the account yet", 1_000.00, figureOf(store).total!!, 0.01)
+
+        store.assignSender("AD-NOACCT", store.accounts().first { it.lastFour == "0002" }.id)
+
+        assertEquals("assigning the sender applies what was waiting", 1_040.00, figureOf(store).total!!, 0.01)
+        assertTrue(store.pending().isEmpty())
+    }
+
+    @Test
+    fun aMessageThatStatesANewerBalanceTakesOverTheTypedOne() {
+        val store = store()
+        val created = store.addAccount("Kotak ••0002", "0002", 9000.00)!!
+
+        // A message that arrives after the figure was typed knows the account better than it does.
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0002",
+            body = "Rs.20.00 debited from A/c XX0002 on 05-01-26. Avl Bal Rs.1,000.00",
+            atMillis = System.currentTimeMillis() + 60_000L
+        )
+
+        val saved = store.accounts().first { it.id == created.id }
+        assertNull("the typed figure no longer holds the account back", saved.manualAmount)
+        assertEquals(1_000.00, figureOf(store).total!!, 0.01)
+        assertEquals(AccountsResolver.Source.MESSAGE, figureOf(store).totalSource)
     }
 
     @Test
@@ -229,6 +282,97 @@ class AccountsTest {
         val updated = store.accounts().first { it.id == target.id }
         assertEquals(1230.00, updated.statedAmount!!, 0.01)
         assertTrue("and nothing new was left unsure", store.pending().isEmpty())
+    }
+
+    @Test
+    fun theAccountAMessageNamesIsRememberedAgainstItsSender() {
+        val store = store()
+        store.addAccount("Kotak ••0002", "0002", null)
+
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0002",
+            body = "Rs.20.00 debited from A/c XX0002 on 05-01-26. Avl Bal Rs.1,000.00",
+            atMillis = 1_000L
+        )
+
+        // The same sender writes again, this time with no digits anywhere in the message.
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = null,
+            body = "Rs.40.00 credited on 06-01-26. UPI Ref 000000000021.",
+            atMillis = 2_000L,
+            amount = 40.00,
+            isIncome = true
+        )
+
+        val view = figureOf(store)
+        assertEquals("the credit reached the account its sender writes about", 1040.00, view.total!!, 0.01)
+        assertEquals("and the figure is dated by it", 2_000L, view.totalAsOfMillis!!)
+        assertTrue("nothing was left unsure", store.pending().isEmpty())
+    }
+
+    @Test
+    fun aSenderThatHasWrittenAboutTwoAccountsIsNotGuessedBetween() {
+        val store = store()
+        store.addAccount("Kotak ••0002", "0002", null)
+        store.addAccount("Kotak ••0003", "0003", null)
+
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0002",
+            body = "Rs.20.00 debited from A/c XX0002 on 05-01-26. Avl Bal Rs.1,000.00",
+            atMillis = 1_000L
+        )
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0003",
+            body = "Rs.30.00 debited from A/c XX0003 on 05-01-26. Avl Bal Rs.2,000.00",
+            atMillis = 2_000L
+        )
+
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = null,
+            body = "Rs.40.00 credited on 06-01-26. Avl Bal Rs.3,000.00",
+            atMillis = 3_000L,
+            amount = 40.00,
+            isIncome = true
+        )
+
+        assertEquals(
+            "both accounts are candidates, so it waits",
+            3000.00,
+            store.pending().single().amount,
+            0.01
+        )
+        assertEquals(1000.00, store.accounts().first { it.lastFour == "0002" }.statedAmount!!, 0.01)
+        assertEquals(2000.00, store.accounts().first { it.lastFour == "0003" }.statedAmount!!, 0.01)
+    }
+
+    @Test
+    fun aRememberedSenderIsStillRememberedAfterARestart() {
+        val before = store()
+        before.addAccount("Kotak ••0002", "0002", null)
+        before.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0002",
+            body = "Rs.20.00 debited from A/c XX0002 on 05-01-26. Avl Bal Rs.1,000.00",
+            atMillis = 1_000L
+        )
+
+        // A new store reads the saved state the way a restarted app does.
+        val after = store()
+        after.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = null,
+            body = "Rs.40.00 credited on 06-01-26. UPI Ref 000000000022.",
+            atMillis = 2_000L,
+            amount = 40.00,
+            isIncome = true
+        )
+
+        assertEquals(1040.00, figureOf(after).total!!, 0.01)
     }
 
     @Test

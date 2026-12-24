@@ -50,12 +50,20 @@ data class BalanceAdjustment(
 )
 
 /**
- * A balance a bank message stated that could not be tied to an account, because the message named
- * no account and its sender has not been assigned to one yet. It is held here rather than dropped
- * and rather than guessed at.
+ * A message that could not be tied to an account, because it named none and its sender has not been
+ * assigned to one. It is held here rather than dropped and rather than guessed at: when the user
+ * says which account the sender belongs to, a balance the message stated resets that account and a
+ * message that stated none moves it by the amount it carried.
  */
 data class PendingBalance(
     val sender: String,
     val amount: Double,
-    val atMillis: Long
+    val atMillis: Long,
+    /**
+     * Whether [amount] is a balance the message stated, rather than what the message moved. Every
+     * entry written before this was a stated balance, so that is the default.
+     */
+    val isStatedBalance: Boolean = true,
+    /** Which way the amount went, when it is a movement rather than a balance. */
+    val isIncome: Boolean = false
 )

@@ -98,4 +98,41 @@ class BankSmsFormatsTest {
         assertTrue(!com.example.sms.SmsReceiver.isKnownBankSender("+919876543210"))
         assertTrue(!com.example.sms.SmsReceiver.isKnownBankSender("9876543210"))
     }
+
+    /**
+     * The account a message names, written the ways Indian banks write it. Every message below is
+     * invented; only the wording follows the bank formats.
+     */
+    @Test
+    fun theAccountIsReadHoweverTheMessageWritesIt() {
+        val formats = listOf(
+            "Rs.10.00 credited to your A/c XXXX2380 on 24-12-26. Avl Bal Rs.1,000.00" to "2380",
+            "Rs.10.00 credited to your A/C:XXXX2380 on 24-12-26." to "2380",
+            "Rs.10.00 credited to your AC2380 on 24-12-26." to "2380",
+            "Rs.10.00 credited to your AC 2380 on 24-12-26." to "2380",
+            "Rs.10.00 credited to your Ac XXXX2380 on 24-12-26." to "2380",
+            "Rs.10.00 credited to your Acct 2380 on 24-12-26." to "2380",
+            "Rs.10.00 credited to your Account 2380 on 24-12-26." to "2380",
+            "Rs.10.00 credited to your Account No 2380 on 24-12-26." to "2380",
+            "Rs.10.00 credited to your Account No: 2380 on 24-12-26." to "2380",
+            "Rs.10.00 credited to your A/c No. XX2380 on 24-12-26." to "2380",
+            "Rs.10.00 credited to your Ac.No.2380 on 24-12-26." to "2380",
+            "Rs.10.00 credited to your A/c **2380 on 24-12-26." to "2380",
+            "Rs.10.00 credited to your account number 001234567890 on 24-12-26." to "7890",
+            "Kotak Bank: Rs.10.00 credited to your AC 001234567890 on 24-12-26." to "7890",
+            "Rs.10.00 credited on 24-12-26. Avl Bal Rs.1,000.00" to null,
+            "Rs.280.00 paid to ACCOUNTANT SERVICES via UPI. Txn 1234567890." to null,
+            "Rs.10.00 credited to your Paytm Wallet. Ref 1122334455." to null
+        )
+
+        val failures = StringBuilder()
+        for ((sms, expected) in formats) {
+            val parsed = parser.parse(sms)
+            if (parsed.accountMask != expected) {
+                failures.appendLine("expected $expected, got ${parsed.accountMask}")
+                failures.appendLine("    sms: $sms")
+            }
+        }
+        assertTrue("Account reading regressions:\n$failures", failures.isEmpty())
+    }
 }
