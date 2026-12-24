@@ -15,7 +15,13 @@ data class BankAccount(
     val manualAtMillis: Long? = null,
     val statedAmount: Double? = null,
     val statedAtMillis: Long? = null,
-    val startingAmount: Double? = null
+    val startingAmount: Double? = null,
+    /**
+     * Movements recorded after the figure above was set, each with the time it happened. They are
+     * what makes an account a running ledger rather than a snapshot: a message that states no
+     * balance still moves the account by its amount.
+     */
+    val adjustments: List<BalanceAdjustment> = emptyList()
 ) {
     /** Whether anything at all is known about what is in this account. */
     fun hasFigure(): Boolean =
@@ -36,6 +42,12 @@ data class BankAccount(
     fun lastSeenMillis(): Long? =
         listOfNotNull(statedAtMillis, manualAtMillis).maxOrNull()
 }
+
+/** One movement on an account: what it changed by, and when it happened. */
+data class BalanceAdjustment(
+    val atMillis: Long,
+    val delta: Double
+)
 
 /**
  * A balance a bank message stated that could not be tied to an account, because the message named

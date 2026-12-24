@@ -106,14 +106,16 @@ class SmsReceiver : BroadcastReceiver() {
                         )
                     )
 
-                    // A message that states the balance left in the account is the most reliable
-                    // balance the app will ever see, so it is kept with the time it arrived,
-                    // against the account the message names or the one its sender belongs to.
+                    // The account's figure moves with every message: a stated balance resets it,
+                    // and a message that states none still moves it by its amount. The account is
+                    // the one the message names, or the one its sender belongs to.
                     AccountStore(context.applicationContext).recordMessage(
                         sender = sender,
                         lastFour = parsed.accountMask,
                         body = body,
-                        atMillis = receivedAt
+                        atMillis = receivedAt,
+                        amount = parsed.amount,
+                        isIncome = parsed.type == "INCOME"
                     )
                 } catch (e: Exception) {
                     Log.e("SmsReceiver", "Failed to log SMS", e)

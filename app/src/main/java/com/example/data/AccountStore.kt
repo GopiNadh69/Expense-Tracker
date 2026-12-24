@@ -98,7 +98,13 @@ class AccountStore(context: Context) {
             state.copy(
                 accounts = adoptPlaceholder(state.accounts, placeholder, accountId).map {
                     if (it.id == accountId) {
-                        it.copy(manualAmount = amount, manualAtMillis = now)
+                        it.copy(
+                            manualAmount = amount,
+                            manualAtMillis = now,
+                            // The typed figure is the account as it stands, so earlier movements
+                            // are already inside it.
+                            adjustments = it.adjustments.filter { move -> move.atMillis > now }
+                        )
                     } else {
                         it
                     }
@@ -196,9 +202,17 @@ class AccountStore(context: Context) {
      *
      * Returns whether the message carried a balance at all.
      */
-    fun recordMessage(sender: String, lastFour: String?, body: String, atMillis: Long): Boolean {
-        val stated = SmsBalanceParser.read(body) ?: return false
-        if (stated < 0.0) return false
+    fun recordMessage(
+        sender: String,
+        lastFour: String?,
+        body: String,
+        atMillis: Long,
+        amount: Double? = null,
+        isIncome: Boolean = false
+    ): Boolean {
+        val stated = SmsBalanceParser.read(body)
+        if (stated == null && (amount == null || amount <= 0.0)) return false
+        if (stated != null && stated < 0.0) return false
 
         val state = read()
         var accounts = state.accounts
@@ -218,6 +232,9 @@ class AccountStore(context: Context) {
         }
 
         if (target == null) {
+            // A balance can wait to be assigned; a bare amount cannot, because there is nothing to
+            // apply it to yet.
+            if (stated == null) return false
             val pending = state.pending.filterNot { it.sender == sender } +
                 PendingBalance(sender = sender, amount = stated, atMillis = atMillis)
             write(state.copy(accounts = accounts, pending = pending))
@@ -226,11 +243,35 @@ class AccountStore(context: Context) {
 
         accounts = adoptPlaceholder(accounts, placeholder, target.id)
 
-        // An older message never rolls a newer balance back.
-        if (target.statedAtMillis == null || target.statedAtMillis <= atMillis) {
-            accounts = accounts.map {
-                if (it.id == target.id) it.copy(statedAmount = stated, statedAtMillis = atMillis) else it
+        accounts = accounts.map { account ->
+            if (account.id != target.id) return@map account
+
+            if (stated != null) {
+                // An older message never rolls a newer balance back.
+                if (account.statedAtMillis != null && account.statedAtMillis > atMillis) return@map account
+                // A stated balance is the truth at that moment, so the movements before it are
+                // already inside it and are dropped.
+                return@map account.copy(
+                    statedAmount = stated,
+                    statedAtMillis = atMillis,
+                    adjustments = account.adjustments.filter { it.atMillis > atMillis }.takeLast(MAX_ADJUSTMENTS)
+                )
             }
+
+            // No balance in the message: the account still moves by the amount. A message older
+            // than the figure already on the account is inside that figure, so it changes nothing.
+            val figureAt = maxOf(
+                account.statedAtMillis ?: 0L,
+                account.manualAtMillis ?: 0L
+            )
+            if (atMillis <= figureAt) return@map account
+
+            val delta = if (isIncome) amount ?: 0.0 else -(amount ?: 0.0)
+            if (delta == 0.0) return@map account
+            account.copy(
+                adjustments = (account.adjustments + BalanceAdjustment(atMillis, delta))
+                    .takeLast(MAX_ADJUSTMENTS)
+            )
         }
         write(state.copy(accounts = accounts, pending = state.pending.filterNot { it.sender == sender }))
         return true
@@ -259,7 +300,13 @@ class AccountStore(context: Context) {
                     manualAtMillis = item.optLongOrNull("manualAtMillis"),
                     statedAmount = item.optDoubleOrNull("statedAmount"),
                     statedAtMillis = item.optLongOrNull("statedAtMillis"),
-                    startingAmount = item.optDoubleOrNull("startingAmount")
+                    startingAmount = item.optDoubleOrNull("startingAmount"),
+                    adjustments = item.optJSONArray("adjustments").mapObjects { move ->
+                        BalanceAdjustment(
+                            atMillis = move.optLong("atMillis", 0L),
+                            delta = move.optDouble("delta", 0.0)
+                        )
+                    }
                 )
             }.filter { it.id.isNotBlank() }
 
@@ -302,6 +349,18 @@ class AccountStore(context: Context) {
                     account.statedAmount?.let { put("statedAmount", it) }
                     account.statedAtMillis?.let { put("statedAtMillis", it) }
                     account.startingAmount?.let { put("startingAmount", it) }
+                    if (account.adjustments.isNotEmpty()) {
+                        val moves = JSONArray()
+                        account.adjustments.forEach { move ->
+                            moves.put(
+                                JSONObject().apply {
+                                    put("atMillis", move.atMillis)
+                                    put("delta", move.delta)
+                                }
+                            )
+                        }
+                        put("adjustments", moves)
+                    }
                 }
             )
         }
@@ -361,6 +420,9 @@ class AccountStore(context: Context) {
     companion object {
         /** How many accounts the app tracks. The screen says so once the last one is used. */
         const val MAX_ACCOUNTS = 6
+
+        /** How many unstated movements an account keeps. Older ones are inside the last figure. */
+        const val MAX_ADJUSTMENTS = 200
 
         private const val PREFS_NAME = "expense_tracker_accounts"
         private const val KEY_STATE = "accounts_state"
