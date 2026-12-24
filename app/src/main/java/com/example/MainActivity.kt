@@ -49,6 +49,7 @@ import com.example.ui.components.AddEditExpenseSheet
 import com.example.ui.components.AssignAccountDialog
 import com.example.ui.components.BackupRestoreDialog
 import com.example.ui.components.ClearAllConfirmationDialog
+import com.example.ui.components.MessagesSheet
 import com.example.ui.components.SetBalanceDialog
 import com.example.ui.components.StartingBalanceDialog
 import com.example.ui.components.pendingAmountText
@@ -96,6 +97,7 @@ fun MainAppScaffold() {
     var isBackupRestoreDialogOpen by remember { mutableStateOf(false) }
     var isBalanceDialogOpen by remember { mutableStateOf(false) }
     var isAccountsSheetOpen by remember { mutableStateOf(false) }
+    var isMessagesSheetOpen by remember { mutableStateOf(false) }
     var isAddAccountDialogOpen by remember { mutableStateOf(false) }
     var balanceAccountId by remember { mutableStateOf<String?>(null) }
     var pendingAssignment by remember { mutableStateOf<PendingBalance?>(null) }
@@ -427,7 +429,19 @@ fun MainAppScaffold() {
                     },
                     onDeleteAccount = { account -> viewModel.deleteAccount(account.id) },
                     onRenameAccount = { account, label -> viewModel.renameAccount(account.id, label) },
+                    onShowMessages = {
+                        isAccountsSheetOpen = false
+                        isMessagesSheetOpen = true
+                    },
                     onDismiss = { isAccountsSheetOpen = false }
+                )
+            }
+
+            if (isMessagesSheetOpen) {
+                MessagesSheet(
+                    logs = state.smsLogs.take(30),
+                    accounts = state.accounts.map { it.account },
+                    onDismiss = { isMessagesSheetOpen = false }
                 )
             }
 

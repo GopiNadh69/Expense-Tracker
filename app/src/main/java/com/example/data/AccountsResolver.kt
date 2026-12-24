@@ -97,12 +97,19 @@ object AccountsResolver {
     ): Row {
         val after = account.adjustments.filter { it.atMillis > baseAtMillis }
         if (after.isEmpty()) {
-            return Row(account, base, baseAtMillis.takeIf { it > 0L }, source)
+            return Row(account, atLeastNothing(base), baseAtMillis.takeIf { it > 0L }, source)
         }
-        val amount = base + after.sumOf { it.delta }
+        val amount = atLeastNothing(base + after.sumOf { it.delta })
         val newest = maxOf(baseAtMillis, after.maxOf { it.atMillis })
         return Row(account, amount, newest, source)
     }
+
+    /**
+     * An account cannot fall below zero on its own. If the figure would, a movement went missing
+     * rather than the bank handing out an overdraft, and the figure the app knows is worth more
+     * than a negative number it worked out for itself.
+     */
+    private fun atLeastNothing(amount: Double): Double = maxOf(0.0, amount)
 
     /** The starting balance carried forward with what the ledger has seen since. */
     private fun estimate(startingBalance: Double, expenses: List<Expense>): Double {
@@ -116,6 +123,6 @@ object AccountsResolver {
                 income += expense.amount
             }
         }
-        return startingBalance + income - spent
+        return atLeastNothing(startingBalance + income - spent)
     }
 }

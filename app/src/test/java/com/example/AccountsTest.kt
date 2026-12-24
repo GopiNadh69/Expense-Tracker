@@ -5,6 +5,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.AccountStore
 import com.example.data.AccountsResolver
 import com.example.data.BankAccount
+import com.example.data.MessageRouting
+import com.example.ml.BankSmsParser
+import com.example.ml.NaiveBayesClassifier
 import com.example.model.Expense
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -154,14 +157,13 @@ class AccountsTest {
         val store = store()
         store.addAccount("HDFC savings", "0001", null)
 
-        assertTrue(
-            store.recordMessage(
-                sender = "AD-SAMPLEB",
-                lastFour = "0001",
-                body = "Rs.450.00 debited from A/c XX0001 on 05-01-26. Avl Bal Rs.5,000.00",
-                atMillis = 1_000L
-            )
+        val routed = store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0001",
+            body = "Rs.450.00 debited from A/c XX0001 on 05-01-26. Avl Bal Rs.5,000.00",
+            atMillis = 1_000L
         )
+        assertTrue("the message reached the account", routed is MessageRouting.Applied)
 
         val account = store.accounts().first { it.lastFour == "0001" }
         assertEquals(5000.00, account.statedAmount!!, 0.01)
@@ -403,7 +405,8 @@ class AccountsTest {
         val store = store()
         store.addAccount("HDFC savings", "0001", null)
 
-        assertFalse(
+        assertEquals(
+            MessageRouting.NotStored,
             store.recordMessage(
                 sender = "AD-SAMPLEB",
                 lastFour = "0001",
@@ -732,5 +735,106 @@ class AccountsTest {
         val view = figureOf(store)
         assertEquals(5000.00, view.total!!, 0.01)
         assertEquals(2_000L, view.totalAsOfMillis!!)
+    }
+    // ---- A whole sequence, read the way the receiver reads it ---------------------------------
+
+    private val parser = BankSmsParser(NaiveBayesClassifier())
+
+    /** Feeds a message through the parser first, so the test starts where the phone starts. */
+    private fun feed(
+        store: AccountStore,
+        sender: String,
+        body: String,
+        atMillis: Long
+    ): MessageRouting {
+        val parsed = parser.parse(body)
+        return store.recordMessage(
+            sender = sender,
+            lastFour = parsed.accountMask,
+            body = body,
+            atMillis = atMillis,
+            amount = parsed.amount,
+            isIncome = parsed.type == "INCOME"
+        )
+    }
+
+    @Test
+    fun aCreditAndTheDebitAfterItBothMoveTheAccountTheyName() {
+        val store = store()
+        store.addAccount("Kotak ••0001", "0001", null)
+        store.addAccount("Gramin ••0002", "0002", null)
+        // A stated balance to start each account from. Each bank writes from its own sender.
+        feed(store, "AD-SAMPLEB", "Rs.10.00 debited from A/c XX0001 on 24-12-26. Avl Bal Rs.100.00", 1_000L)
+        feed(store, "AD-OTHERB", "Rs.10.00 debited from A/c XX0002 on 24-12-26. Avl Bal Rs.900.00", 2_000L)
+
+        val first = store.accounts().first { it.lastFour == "0001" }.id
+        val second = store.accounts().first { it.lastFour == "0002" }.id
+
+        // Received, no balance, the account written as AC and the digits with no separator.
+        assertEquals(
+            MessageRouting.Applied(first),
+            feed(store, "AD-SAMPLEB", "Rs.210.00 received on 24-12-26. UPI Ref 000000000041.", 3_000L)
+        )
+        // Sent, no balance, A/c and masked digits.
+        assertEquals(
+            MessageRouting.Applied(first),
+            feed(store, "AD-SAMPLEB", "Rs.210.00 sent from A/c XX0001 on 24-12-26. UPI Ref 000000000042.", 4_000L)
+        )
+        // Debited, no balance, "a/c no." and masked digits.
+        assertEquals(
+            MessageRouting.Applied(second),
+            feed(store, "AD-OTHERB", "Rs.40.00 debited from a/c no. XX0002 on 24-12-26. Ref 000000000043.", 5_000L)
+        )
+        // Credited, with a balance stated.
+        assertEquals(
+            MessageRouting.Applied(second),
+            feed(store, "AD-OTHERB", "Rs.5.00 credited to A/c XX0002 on 24-12-26. Avl Bal Rs.1,048.29", 6_000L)
+        )
+
+        val view = figureOf(store)
+        assertEquals(
+            "the credit and the debit cancel out",
+            100.00,
+            view.rows.first { it.account.lastFour == "0001" }.amount!!,
+            0.01
+        )
+        assertEquals(
+            "the stated balance is the truth at that moment",
+            1048.29,
+            view.rows.first { it.account.lastFour == "0002" }.amount!!,
+            0.01
+        )
+        assertEquals(1148.29, view.total!!, 0.01)
+        assertEquals("the total is as fresh as its stalest account", 4_000L, view.totalAsOfMillis!!)
+    }
+    @Test
+    fun aCreditWordedWithCrStillMovesTheAccount() {
+        val store = store()
+        store.addAccount("Kotak ••0001", "0001", null)
+        feed(store, "AD-SAMPLEB", "Rs.10.00 debited from A/c XX0001 on 24-12-26. Avl Bal Rs.100.00", 1_000L)
+
+        // The two letter form banks put next to the amount. It was not one of the credit words, so
+        // a message like this never reached the ledger at all.
+        assertEquals(
+            MessageRouting.Applied(store.accounts().first { it.lastFour == "0001" }.id),
+            feed(store, "AD-SAMPLEB", "Kotak Bank: Rs.210.00 CR to your AC0001 on 24-12-26. Ref 000000000054.", 2_000L)
+        )
+        assertEquals(310.00, figureOf(store).total!!, 0.01)
+    }
+
+    @Test
+    fun anAccountNeverShowsLessThanNothing() {
+        val store = store()
+        store.addAccount("Kotak ••0001", "0001", null)
+        feed(store, "AD-SAMPLEB", "Rs.10.00 debited from A/c XX0001 on 24-12-26. Avl Bal Rs.100.00", 1_000L)
+
+        // Two debits that together are more than the figure: something was missed, and a negative
+        // balance is not something the app should invent for itself.
+        feed(store, "AD-SAMPLEB", "Rs.210.00 debited from A/c XX0001 on 24-12-26. Ref 000000000055.", 2_000L)
+        feed(store, "AD-SAMPLEB", "Rs.20.00 debited from A/c XX0001 on 24-12-26. Ref 000000000056.", 3_000L)
+
+        val view = figureOf(store)
+        assertEquals(0.00, view.rows.single().amount!!, 0.01)
+        assertEquals(0.00, view.total!!, 0.01)
     }
 }

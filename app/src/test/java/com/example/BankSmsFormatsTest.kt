@@ -53,6 +53,10 @@ class BankSmsFormatsTest {
         Case("EDGE-NOSYM", "No currency symbol", "Your A/c XX4102 debited by 500.00 on 24-10-26 to SWIGGY. Avl Bal 42,100.00", 500.00, "EXPENSE", "SWIGGY"),
         Case("EDGE-OTP", "OTP message", "123456 is your OTP for HDFC Bank Net Banking. Do not share it with anyone. Valid for 10 mins.", null, "EXPENSE", null),
         Case("EDGE-PROMO", "Promo with cashback", "Get 10% cashback on HDFC Bank Credit Card spends. T&C apply.", null, "EXPENSE", null),
+        Case("KOTAK-C2", "Kotak credit worded CR", "Kotak Bank: Rs.210.00 CR to your AC2380 on 24-12-26. Ref 000000000051.", 210.00, "INCOME", null),
+        Case("KOTAK-C3", "Credit of, no currency", "Kotak Bank: Credit of 210.00 to your AC2380 on 24-12-26.", 210.00, "INCOME", null),
+        Case("KOTAK-D2", "Debit worded DR", "Kotak Bank: Rs.210.00 DR from your AC2380 on 24-12-26. Ref 000000000052.", 210.00, "EXPENSE", null),
+        Case("KOTAK-C4", "Added to the account", "Kotak Bank: Rs.210.00 added to your AC2380 on 24-12-26. Ref 000000000053.", 210.00, "INCOME", null),
         Case("EDGE-REFUND", "Refund credit", "Your A/c XX4102 has been credited with Rs.450.00 on 24-10-26 towards refund from SWIGGY. Avl Bal Rs.42,550.00", 450.00, "INCOME", "SWIGGY")
     )
 

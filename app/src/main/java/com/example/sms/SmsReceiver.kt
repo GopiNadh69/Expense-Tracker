@@ -7,8 +7,11 @@ import android.provider.Telephony
 import android.util.Log
 import com.example.data.AccountStore
 import com.example.data.ExpenseRepository
+import com.example.data.SmsRouting
 import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
+import com.example.ml.ParsedBankMessage
+import com.example.model.ExpenseCategory
 import com.example.model.SmsMessageLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,113 +20,164 @@ import kotlinx.coroutines.launch
 class SmsReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Telephony.Sms.Intents.SMS_RECEIVED_ACTION) {
-            val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
-            val fullBody = StringBuilder()
-            var sender = ""
+        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
 
-            for (sms in messages) {
-                fullBody.append(sms.messageBody)
-                sender = sms.displayOriginatingAddress ?: sms.originatingAddress ?: ""
-            }
+        val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        val fullBody = StringBuilder()
+        var sender = ""
 
-            val body = fullBody.toString()
-            // The body is never logged: it carries amounts, merchants and the card last four.
-            Log.d("SmsReceiver", "Received SMS from $sender (${body.length} characters)")
+        for (sms in messages) {
+            fullBody.append(sms.messageBody)
+            sender = sms.displayOriginatingAddress ?: sms.originatingAddress ?: ""
+        }
 
-            // Nothing that does not read as a money movement is looked at any further. This is
-            // what keeps OTPs, balance updates and promotions out.
-            if (!hasDebitOrCreditVerb(body)) {
-                Log.d("SmsReceiver", "Ignoring bank SMS with no debit/credit verb from $sender")
-                return
-            }
+        val body = fullBody.toString()
+        // The body is never logged: it carries amounts, merchants and the card last four.
+        Log.d("SmsReceiver", "Received SMS from $sender (${body.length} characters)")
 
-            val classifier = NaiveBayesClassifier.getInstance(context)
-            val parser = BankSmsParser(classifier)
-            val parsed = parser.parse(body)
+        // Nothing from a personal number is kept, not even as history. A message is recorded only
+        // when its sender is a bank header, and then whatever became of it is recorded with it -
+        // which is what the diagnostics view reads, so it shows the real routing rather than a
+        // second account of it.
+        if (!isKnownBankSender(sender) && !looksLikeBankHeader(sender)) {
+            Log.d("SmsReceiver", "Ignoring SMS from a sender that is not a bank header")
+            return
+        }
 
-            // The allowlist is the fast path, not the only way in. A bank missing from it used to
-            // lose its messages silently - APGB and a UPI debit worded "Sent" both went that way -
-            // so a header that looks like a bank and a body that carries a real amount is enough.
-            // Personal numbers and ordinary words are still refused.
-            if (!isBankAlertSender(sender, parsed.amount)) {
-                Log.d("SmsReceiver", "Ignoring SMS from unrecognised sender $sender")
-                return
-            }
-            if (!isKnownBankSender(sender)) {
-                Log.d("SmsReceiver", "Accepting a bank alert from a sender outside the allowlist")
-            }
-            val repository = ExpenseRepository(context.applicationContext)
-            val pendingResult = goAsync()
+        val repository = ExpenseRepository(context.applicationContext)
+        val pendingResult = goAsync()
 
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    // A promotion, an OTP or a balance update can carry a debit word without
-                    // any amount. There is nothing to record, so it is dropped here and never
-                    // reaches the ledger or the history list.
-                    if (SmsAutoAddPolicy.decide(parsed) == SmsAutoAddPolicy.Decision.DROP) {
-                        Log.d("SmsReceiver", "Ignoring bank SMS with no readable amount from $sender")
-                        return@launch
-                    }
-
-                    // A message that has already been recorded is never written twice. A repeat
-                    // delivery must not overwrite a correction the user made by hand.
-                    if (repository.findSmsLogByBody(body) != null) {
-                        Log.d("SmsReceiver", "Ignoring a bank SMS that has already been recorded")
-                        return@launch
-                    }
-
-                    // Every message with an amount goes straight into the ledger. There is no
-                    // approval step and no confidence gate: the wording decides spend or income,
-                    // and a row that lands in the wrong category can be corrected in the app.
-                    val written = repository.addExpense(
-                        SmsAutoAddPolicy.toExpense(
-                            parsed = parsed,
-                            sender = sender,
-                            notes = "Added automatically from a bank SMS"
-                        )
-                    )
-                    if (written.isFailure) {
-                        Log.e("SmsReceiver", "Could not write the SMS to the ledger", written.exceptionOrNull())
-                    }
-
-                    val receivedAt = System.currentTimeMillis()
-
-                    // The message is kept as history of what was added, and marked as written
-                    // only when the ledger row actually went in.
-                    repository.addSmsLog(
-                        SmsMessageLog(
-                            sender = sender,
-                            body = body,
-                            parsedAmount = parsed.amount,
-                            parsedMerchant = parsed.merchant,
-                            predictedCategory = parsed.predictedCategory.displayName,
-                            confidence = parsed.confidence,
-                            parsedType = parsed.type,
-                            isProcessed = written.isSuccess,
-                            expenseId = written.getOrNull(),
-                            receivedAtMillis = receivedAt
-                        )
-                    )
-
-                    // The account's figure moves with every message: a stated balance resets it,
-                    // and a message that states none still moves it by its amount. The account is
-                    // the one the message names, or the one its sender belongs to.
-                    AccountStore(context.applicationContext).recordMessage(
-                        sender = sender,
-                        lastFour = parsed.accountMask,
-                        body = body,
-                        atMillis = receivedAt,
-                        amount = parsed.amount,
-                        isIncome = parsed.type == "INCOME"
-                    )
-                } catch (e: Exception) {
-                    Log.e("SmsReceiver", "Failed to log SMS", e)
-                } finally {
-                    pendingResult.finish()
-                }
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                handle(context, repository, sender, body)
+            } catch (e: Exception) {
+                Log.e("SmsReceiver", "Failed to log SMS", e)
+            } finally {
+                pendingResult.finish()
             }
         }
+    }
+
+    /**
+     * Reads one message, records what it became, and keeps where it went. Every path that keeps a
+     * message ends in the same log row, so there is one record of what happened to it and no second
+     * list that could drift away from it.
+     */
+    private suspend fun handle(
+        context: Context,
+        repository: ExpenseRepository,
+        sender: String,
+        body: String
+    ) {
+        val receivedAt = System.currentTimeMillis()
+
+        // Nothing that does not read as a money movement is looked at any further. This is what
+        // keeps OTPs, balance updates and promotions out of the ledger - and now says so.
+        if (!hasDebitOrCreditVerb(body)) {
+            Log.d("SmsReceiver", "Ignoring bank SMS with no debit/credit verb from $sender")
+            record(repository, sender, body, receivedAt, parsed = null, routing = SmsRouting.NOT_BANK)
+            return
+        }
+
+        val parsed = BankSmsParser(NaiveBayesClassifier.getInstance(context)).parse(body)
+
+        // The allowlist is the fast path, not the only way in. A bank missing from it used to lose
+        // its messages silently - APGB and a UPI debit worded "Sent" both went that way - so a
+        // header that looks like a bank and a body that carries a real amount is enough. Personal
+        // numbers and ordinary words are still refused.
+        if (!isBankAlertSender(sender, parsed.amount)) {
+            Log.d("SmsReceiver", "Ignoring SMS from unrecognised sender $sender")
+            record(repository, sender, body, receivedAt, parsed, SmsRouting.UNKNOWN_SENDER)
+            return
+        }
+
+        // A promotion, an OTP or a balance update can carry a debit word without any amount. There
+        // is nothing to record, so it never reaches the ledger or the account.
+        if (SmsAutoAddPolicy.decide(parsed) == SmsAutoAddPolicy.Decision.DROP) {
+            Log.d("SmsReceiver", "Ignoring bank SMS with no readable amount from $sender")
+            record(repository, sender, body, receivedAt, parsed, SmsRouting.NO_AMOUNT)
+            return
+        }
+
+        // A message that has already been recorded is never written twice. A repeat delivery must
+        // not overwrite a correction the user made by hand.
+        if (repository.findSmsLogByBody(body) != null) {
+            Log.d("SmsReceiver", "Ignoring a bank SMS that has already been recorded")
+            record(repository, sender, body, receivedAt, parsed, SmsRouting.DUPLICATE)
+            return
+        }
+
+        // Every message with an amount goes straight into the ledger. There is no approval step and
+        // no confidence gate: the wording decides spend or income, and a row that lands in the
+        // wrong category can be corrected in the app.
+        val written = repository.addExpense(
+            SmsAutoAddPolicy.toExpense(
+                parsed = parsed,
+                sender = sender,
+                notes = "Added automatically from a bank SMS"
+            )
+        )
+        if (written.isFailure) {
+            Log.e("SmsReceiver", "Could not write the SMS to the ledger", written.exceptionOrNull())
+        }
+
+        // The account's figure moves with every message: a stated balance resets it, and a message
+        // that states none still moves it by its amount. The account is the one the message names,
+        // the one its sender belongs to, or the one its sender was last seen writing about.
+        val routing = if (written.isFailure) {
+            SmsRouting.LEDGER_FAILED
+        } else {
+            SmsRouting.of(
+                AccountStore(context.applicationContext).recordMessage(
+                    sender = sender,
+                    lastFour = parsed.accountMask,
+                    body = body,
+                    atMillis = receivedAt,
+                    amount = parsed.amount,
+                    isIncome = parsed.type == "INCOME"
+                )
+            )
+        }
+
+        record(
+            repository = repository,
+            sender = sender,
+            body = body,
+            receivedAt = receivedAt,
+            parsed = parsed,
+            routing = routing,
+            expenseId = written.getOrNull(),
+            written = written.isSuccess
+        )
+    }
+
+    /** Keeps the message, and with it where the message went. */
+    private suspend fun record(
+        repository: ExpenseRepository,
+        sender: String,
+        body: String,
+        receivedAt: Long,
+        parsed: ParsedBankMessage?,
+        routing: String,
+        expenseId: String? = null,
+        written: Boolean = false
+    ) {
+        repository.addSmsLog(
+            SmsMessageLog(
+                sender = sender,
+                body = body,
+                parsedAmount = parsed?.amount,
+                parsedMerchant = parsed?.merchant,
+                predictedCategory = parsed?.predictedCategory?.displayName
+                    ?: ExpenseCategory.MISCELLANEOUS.displayName,
+                confidence = parsed?.confidence ?: 0.0,
+                parsedType = parsed?.type ?: "EXPENSE",
+                isProcessed = written,
+                expenseId = expenseId,
+                receivedAtMillis = receivedAt,
+                routing = routing
+            )
+        )
     }
 
     companion object {

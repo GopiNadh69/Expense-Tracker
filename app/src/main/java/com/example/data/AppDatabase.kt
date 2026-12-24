@@ -11,7 +11,7 @@ import com.example.model.SmsMessageLog
 
 @Database(
     entities = [Expense::class, SmsMessageLog::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -30,6 +30,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Where each message ended up. Rows written before this have an empty value, which the
+         * diagnostics view says plainly instead of guessing a route for them.
+         */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sms_logs ADD COLUMN routing TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -39,7 +49,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "expense_tracker_local.db"
-                ).addMigrations(MIGRATION_1_2).build()
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
                 INSTANCE = instance
                 instance
             }
