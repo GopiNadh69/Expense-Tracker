@@ -575,13 +575,15 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         val parsed = smsParser.parse(smsBody)
         _uiState.update { it.copy(lastParsedSms = parsed) }
 
-        // A pasted message carries a balance just as a received one does.
+        // A pasted message moves the account just as a received one does.
         if (
             accountStore.recordMessage(
                 sender = sender,
                 lastFour = parsed.accountMask,
                 body = smsBody,
-                atMillis = System.currentTimeMillis()
+                atMillis = System.currentTimeMillis(),
+                amount = parsed.amount,
+                isIncome = parsed.type == "INCOME"
             )
         ) {
             publishBalance()

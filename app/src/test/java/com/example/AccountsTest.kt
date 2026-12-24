@@ -475,4 +475,118 @@ class AccountsTest {
         assertEquals("a rename never adds an account", 1, store.accounts().size)
         assertEquals(2500.00, account.manualAmount!!, 0.01)
     }
+
+    // ---- The running ledger -------------------------------------------------------------------
+
+    private fun storeWithStatedAccount(balance: Double = 5000.00, atMillis: Long = 1_000L): AccountStore {
+        val store = store()
+        store.addAccount("Kotak ••0002", "0002", null)
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0002",
+            body = "Rs.20.00 debited from A/c XX0002 on 05-01-26. Avl Bal Rs.${String.format(java.util.Locale.US, "%.2f", balance)}",
+            atMillis = atMillis
+        )
+        return store
+    }
+
+    private fun figureOf(store: AccountStore): AccountsResolver.View =
+        AccountsResolver.resolve(accounts = store.accounts(), expenses = emptyList())
+
+    @Test
+    fun aCreditWithNoBalanceRaisesTheAccountAndTheTotal() {
+        val store = storeWithStatedAccount()
+
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0002",
+            body = "Rs.200.00 credited to your A/c XX0002 on 06-01-26. UPI Ref 000000000010.",
+            atMillis = 2_000L,
+            amount = 200.00,
+            isIncome = true
+        )
+
+        val view = figureOf(store)
+        assertEquals(5200.00, view.rows.single().amount!!, 0.01)
+        assertEquals(5200.00, view.total!!, 0.01)
+        assertEquals("the date follows the newest movement", 2_000L, view.totalAsOfMillis!!)
+    }
+
+    @Test
+    fun aDebitWithNoBalanceLowersTheAccount() {
+        val store = storeWithStatedAccount()
+
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0002",
+            body = "Rs.450.00 debited from A/c XX0002 on 06-01-26. UPI Ref 000000000011.",
+            atMillis = 2_000L,
+            amount = 450.00,
+            isIncome = false
+        )
+
+        assertEquals(4550.00, figureOf(store).total!!, 0.01)
+    }
+
+    @Test
+    fun severalUnstatedMessagesAccumulateInOrder() {
+        val store = storeWithStatedAccount()
+
+        store.recordMessage(
+            sender = "AD-SAMPLEB", lastFour = "0002",
+            body = "Rs.200.00 credited to your A/c XX0002 on 06-01-26. Ref 000000000012.",
+            atMillis = 2_000L, amount = 200.00, isIncome = true
+        )
+        store.recordMessage(
+            sender = "AD-SAMPLEB", lastFour = "0002",
+            body = "Rs.50.00 debited from A/c XX0002 on 07-01-26. Ref 000000000013.",
+            atMillis = 3_000L, amount = 50.00, isIncome = false
+        )
+        store.recordMessage(
+            sender = "AD-SAMPLEB", lastFour = "0002",
+            body = "Rs.25.00 credited to your A/c XX0002 on 08-01-26. Ref 000000000014.",
+            atMillis = 4_000L, amount = 25.00, isIncome = true
+        )
+
+        val view = figureOf(store)
+        assertEquals(5175.00, view.total!!, 0.01)
+        assertEquals(4_000L, view.totalAsOfMillis!!)
+    }
+
+    @Test
+    fun aLaterStatedBalanceReplacesTheCarriedFigureInsteadOfAddingToIt() {
+        val store = storeWithStatedAccount()
+
+        store.recordMessage(
+            sender = "AD-SAMPLEB", lastFour = "0002",
+            body = "Rs.200.00 credited to your A/c XX0002 on 06-01-26. Ref 000000000015.",
+            atMillis = 2_000L, amount = 200.00, isIncome = true
+        )
+        store.recordMessage(
+            sender = "AD-SAMPLEB", lastFour = "0002",
+            body = "Rs.20.00 debited from A/c XX0002 on 09-01-26. Avl Bal Rs.6,000.00",
+            atMillis = 3_000L, amount = 20.00, isIncome = false
+        )
+
+        val view = figureOf(store)
+        assertEquals("the stated figure is the truth, not an addition", 6000.00, view.total!!, 0.01)
+        assertEquals(3_000L, view.totalAsOfMillis!!)
+    }
+
+    @Test
+    fun anOlderMessageArrivingLateDoesNotRollTheFigureBack() {
+        val store = storeWithStatedAccount(balance = 5000.00, atMillis = 2_000L)
+
+        // A credit from before the stated balance arrives afterwards. The stated balance already
+        // includes it, so it must not be counted again.
+        store.recordMessage(
+            sender = "AD-SAMPLEB", lastFour = "0002",
+            body = "Rs.200.00 credited to your A/c XX0002 on 04-01-26. Ref 000000000016.",
+            atMillis = 1_000L, amount = 200.00, isIncome = true
+        )
+
+        val view = figureOf(store)
+        assertEquals(5000.00, view.total!!, 0.01)
+        assertEquals(2_000L, view.totalAsOfMillis!!)
+    }
 }

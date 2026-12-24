@@ -45,8 +45,18 @@ object AccountsResolver {
 
         val rows = accounts.map { account ->
             when {
-                account.manualAmount != null -> Row(account, account.manualAmount, account.manualAtMillis, Source.MANUAL)
-                account.statedAmount != null -> Row(account, account.statedAmount, account.statedAtMillis, Source.MESSAGE)
+                account.manualAmount != null -> carried(
+                    account,
+                    account.manualAmount,
+                    account.manualAtMillis ?: 0L,
+                    Source.MANUAL
+                )
+                account.statedAmount != null -> carried(
+                    account,
+                    account.statedAmount,
+                    account.statedAtMillis ?: 0L,
+                    Source.MESSAGE
+                )
                 account.startingAmount != null && single ->
                     Row(account, estimate(account.startingAmount, expenses), null, Source.ESTIMATED)
                 account.startingAmount != null && someoneHeardFrom ->
@@ -72,6 +82,26 @@ object AccountsResolver {
         }
 
         return View(rows, total, asOf, source)
+    }
+
+    /**
+     * A figure carried forward by the movements recorded after it was set. A message that states no
+     * balance still moves the account by its amount, and the date shown is the newest of those
+     * movements, so the card says how fresh the figure really is.
+     */
+    private fun carried(
+        account: BankAccount,
+        base: Double,
+        baseAtMillis: Long,
+        source: Source
+    ): Row {
+        val after = account.adjustments.filter { it.atMillis > baseAtMillis }
+        if (after.isEmpty()) {
+            return Row(account, base, baseAtMillis.takeIf { it > 0L }, source)
+        }
+        val amount = base + after.sumOf { it.delta }
+        val newest = maxOf(baseAtMillis, after.maxOf { it.atMillis })
+        return Row(account, amount, newest, source)
     }
 
     /** The starting balance carried forward with what the ledger has seen since. */
