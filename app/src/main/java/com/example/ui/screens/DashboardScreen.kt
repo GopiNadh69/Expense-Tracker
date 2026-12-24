@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -22,16 +23,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.BalanceResolver
 import com.example.model.Expense
 import com.example.model.ExpenseCategory
 import com.example.ui.components.ExpenseCard
 import com.example.ui.components.InteractiveExpenseJar
 import com.example.ui.components.TimeframeSelector
 import com.example.viewmodel.ExpenseUiState
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -47,8 +53,22 @@ fun DashboardScreen(
     onNavigateToOcr: () -> Unit,
     onRequestClearAll: () -> Unit,
     onRequestBackupRestore: () -> Unit,
+    onBalanceClicked: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // A dash, not a zero, when there is no balance to show: a zero would read as an empty account.
+    val balanceText = state.balanceAmount
+        ?.let { "₹${String.format(Locale.US, "%.2f", it)}" }
+        ?: "—"
+    val balanceFootnote = when (state.balanceSource) {
+        BalanceResolver.Source.MANUAL,
+        BalanceResolver.Source.MESSAGE -> state.balanceAsOfMillis
+            ?.let { "as of " + SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(Date(it)) }
+            ?: "from a bank message"
+        BalanceResolver.Source.CALCULATED -> "estimated"
+        BalanceResolver.Source.NONE -> "no balance yet"
+    }
+
     Scaffold(
         floatingActionButton = {
             FloatingActionButton(
@@ -120,99 +140,45 @@ fun DashboardScreen(
                 }
             }
 
-            // Summary Financial Cards (Spent, Income, Net)
+            // Summary cards: what went out, what is left, and what came in. The balance sits in
+            // the middle because it is the figure the other two move.
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Total Spent Card
-                    Card(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFFEF4444).copy(alpha = 0.2f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowDownward,
-                                        contentDescription = null,
-                                        tint = Color(0xFFEF4444),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Spent",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "₹${String.format(Locale.US, "%.2f", state.totalExpense)}",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
+                    SummaryCard(
+                        label = "Spent",
+                        value = "₹${String.format(Locale.US, "%.2f", state.totalExpense)}",
+                        valueColor = MaterialTheme.colorScheme.onSurface,
+                        icon = Icons.Default.ArrowDownward,
+                        iconTint = Color(0xFFEF4444),
+                        modifier = Modifier.weight(1f)
+                    )
 
-                    // Total Income Card
-                    Card(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF10B981).copy(alpha = 0.2f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowUpward,
-                                        contentDescription = null,
-                                        tint = Color(0xFF10B981),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Income",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "₹${String.format(Locale.US, "%.2f", state.totalIncome)}",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF10B981),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
+                    SummaryCard(
+                        label = "Curr. balance",
+                        value = balanceText,
+                        valueColor = MaterialTheme.colorScheme.onSurface,
+                        icon = Icons.Default.AccountBalanceWallet,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        footnote = balanceFootnote,
+                        onClick = onBalanceClicked,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dashboard_balance_card")
+                    )
+
+                    SummaryCard(
+                        label = "Income",
+                        value = "₹${String.format(Locale.US, "%.2f", state.totalIncome)}",
+                        valueColor = Color(0xFF10B981),
+                        icon = Icons.Default.ArrowUpward,
+                        iconTint = Color(0xFF10B981),
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
@@ -479,6 +445,76 @@ fun DashboardScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * One figure on the summary row: a label, the number, and an optional line under it saying where
+ * the number came from. Three of these share the width, so the type is small enough for a figure
+ * with paise in it to stay on one line.
+ */
+@Composable
+private fun SummaryCard(
+    label: String,
+    value: String,
+    valueColor: Color,
+    icon: ImageVector,
+    iconTint: Color,
+    modifier: Modifier = Modifier,
+    footnote: String? = null,
+    onClick: (() -> Unit)? = null
+) {
+    Card(
+        modifier = if (onClick == null) modifier else modifier.clickable { onClick() },
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+        )
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(iconTint.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = valueColor,
+                maxLines = 1,
+                softWrap = false
+            )
+            if (footnote != null) {
+                Text(
+                    text = footnote,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

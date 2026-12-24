@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.BackupFileSummary
+import com.example.data.BalanceResolver
+import com.example.data.BalanceStore
 import com.example.data.BudgetStore
 import com.example.data.ExpenseRepository
 import com.example.data.LedgerTotals
@@ -40,6 +42,13 @@ data class ExpenseUiState(
     val totalExpense: Double = 0.0,
     val totalIncome: Double = 0.0,
     val netBalance: Double = 0.0,
+    // The balance shown on the dashboard: the figure a bank message stated when there is one,
+    // otherwise the starting balance plus income minus spending. Null means there is nothing to
+    // show yet, and the dashboard prints a dash rather than a zero.
+    val balanceAmount: Double? = null,
+    val balanceAsOfMillis: Long? = null,
+    val balanceSource: BalanceResolver.Source = BalanceResolver.Source.NONE,
+    val shouldAskStartingBalance: Boolean = false,
     val pieSlices: List<PieSliceData> = emptyList(),
     val categoryBreakdown: Map<ExpenseCategory, Double> = emptyMap(),
     val budgets: Map<ExpenseCategory, Double> = emptyMap(),
@@ -62,6 +71,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     private val repository = ExpenseRepository(application.applicationContext)
     val backupManager = LocalBackupManager(application.applicationContext)
     private val budgetStore = BudgetStore(application.applicationContext)
+    private val balanceStore = BalanceStore(application.applicationContext)
 
     private val _uiState = MutableStateFlow(ExpenseUiState())
     val uiState: StateFlow<ExpenseUiState> = _uiState.asStateFlow()
@@ -76,7 +86,11 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         updatePeriodLabel()
         refreshBackupSummaries()
         _uiState.update {
-            it.copy(budgets = budgetStore.getAll())
+            it.copy(
+                budgets = budgetStore.getAll(),
+                shouldAskStartingBalance = !balanceStore.hasAskedForStartingBalance() &&
+                    balanceStore.startingBalance() == null
+            )
         }
         observeData()
         viewModelScope.launch {
@@ -100,6 +114,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
                             current.searchQuery,
                             current.selectedCategoryFilter
                         )
+                        val balance = resolveBalance(expenses)
                         current.copy(
                             allExpenses = expenses,
                             filteredExpenses = recalculated.filtered,
@@ -108,6 +123,9 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
                             netBalance = recalculated.netBalance,
                             pieSlices = recalculated.slices,
                             categoryBreakdown = recalculated.categoryTotals,
+                            balanceAmount = balance.amount,
+                            balanceAsOfMillis = balance.asOfMillis,
+                            balanceSource = balance.source,
                             isLoading = false
                         )
                     }
@@ -211,6 +229,59 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         updated.forEach { (category, amount) -> budgetStore.setBudget(category, amount) }
         _uiState.update { it.copy(budgets = budgetStore.getAll()) }
     }
+
+    /**
+     * Stores the balance the user typed at first run. It is the starting point the dashboard
+     * counts from until a bank message states a balance of its own.
+     */
+    fun setStartingBalance(amount: Double) {
+        balanceStore.setStartingBalance(amount)
+        balanceStore.markStartingBalanceAsked()
+        _uiState.update { it.copy(shouldAskStartingBalance = false) }
+        publishBalance()
+    }
+
+    /** Dismisses the first-run question without a starting balance. It is not asked again. */
+    fun skipStartingBalance() {
+        balanceStore.markStartingBalanceAsked()
+        _uiState.update { it.copy(shouldAskStartingBalance = false) }
+    }
+
+    /**
+     * Stores a balance the user typed on the card. It counts as a stated figure: it wins over the
+     * calculated one and carries the time it was typed.
+     */
+    fun setManualBalance(amount: Double) {
+        balanceStore.setManualBalance(amount)
+        publishBalance()
+    }
+
+    /** Removes the typed balance, falling back to the last message balance and then to the estimate. */
+    fun clearManualBalance() {
+        balanceStore.clearManualBalance()
+        publishBalance()
+    }
+
+    private fun publishBalance() {
+        val balance = resolveBalance(_uiState.value.allExpenses)
+        _uiState.update {
+            it.copy(
+                balanceAmount = balance.amount,
+                balanceAsOfMillis = balance.asOfMillis,
+                balanceSource = balance.source
+            )
+        }
+    }
+
+    private fun resolveBalance(expenses: List<Expense>): BalanceResolver.Balance =
+        BalanceResolver.resolve(
+            manualAmount = balanceStore.manualAmount(),
+            manualAtMillis = balanceStore.manualAtMillis(),
+            statedAmount = balanceStore.statedAmount(),
+            statedAtMillis = balanceStore.statedAtMillis(),
+            startingBalance = balanceStore.startingBalance(),
+            expenses = expenses
+        )
 
     fun refreshBackupSummaries() {
         val latest = backupManager.getLatestBackupSummary()
@@ -461,6 +532,11 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     fun processBankSms(smsBody: String, sender: String = "Bank SMS"): ParsedBankMessage {
         val parsed = smsParser.parse(smsBody)
         _uiState.update { it.copy(lastParsedSms = parsed) }
+
+        // A pasted message carries a balance just as a received one does.
+        if (balanceStore.recordFromMessage(smsBody, System.currentTimeMillis())) {
+            publishBalance()
+        }
 
         viewModelScope.launch {
             repository.addSmsLog(
