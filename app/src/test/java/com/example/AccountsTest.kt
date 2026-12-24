@@ -327,4 +327,152 @@ class AccountsTest {
         assertEquals(12000.00, created.startingAmount!!, 0.01)
         assertTrue(store.hasAskedForStartingBalance())
     }
+
+    // ---- The starting figure, and removing an account -----------------------------------------
+
+    @Test
+    fun aStatedBalanceTakesOverTheStartingFigureInsteadOfSittingBesideIt() {
+        val store = store()
+        store.startWithStartingBalance(32.70)
+
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0002",
+            body = "Rs.20.00 debited from A/c XX0002 on 24-12-26. Avl Bal Rs.32.70",
+            atMillis = 1_000L
+        )
+
+        val account = store.accounts().single()
+        assertEquals("0002", account.lastFour)
+        assertEquals(32.70, account.statedAmount!!, 0.01)
+        assertEquals("the typed figure moves onto the real account", 32.70, account.startingAmount!!, 0.01)
+
+        val view = AccountsResolver.resolve(accounts = store.accounts(), expenses = emptyList())
+        assertEquals("the same money is counted once", 32.70, view.total!!, 0.01)
+    }
+
+    @Test
+    fun anAccountAddedByHandTakesOverTheStartingFigureToo() {
+        val store = store()
+        store.startWithStartingBalance(12000.00)
+
+        store.addAccount("Kotak ••0002", "0002", null)
+
+        val account = store.accounts().single()
+        assertEquals("Kotak ••0002", account.label)
+        assertEquals(12000.00, account.startingAmount!!, 0.01)
+    }
+
+    @Test
+    fun aStartingFigureNeverAddsOnTopOfAStatedAccount() {
+        val view = AccountsResolver.resolve(
+            accounts = listOf(
+                account("placeholder", "My account", starting = 32.70),
+                account("real", "Kotak ••0002", lastFour = "0002", stated = 32.70, statedAt = 1_000L)
+            ),
+            expenses = emptyList()
+        )
+
+        assertEquals("one account's money, counted once", 32.70, view.total!!, 0.01)
+        assertEquals(AccountsResolver.Source.NONE, view.rows[0].source)
+        assertNull(view.rows[0].amount)
+    }
+
+    @Test
+    fun removingAnAccountDropsItsBalanceAndItsSenderAssignment() {
+        val store = store()
+        val account = store.addAccount("Kotak ••0002", "0002", 2500.00)!!
+        store.recordMessage(
+            sender = "AD-NOACCT",
+            lastFour = null,
+            body = "Rs.40.00 debited on 05-01-26. Avl Bal Rs.1,250.00",
+            atMillis = 1_000L
+        )
+        store.assignSender("AD-NOACCT", account.id)
+
+        store.deleteAccount(account.id)
+
+        assertTrue(store.accounts().isEmpty())
+        // The sender no longer points at a missing account, so a later message is held again
+        // rather than vanishing into one.
+        store.recordMessage(
+            sender = "AD-NOACCT",
+            lastFour = null,
+            body = "Rs.20.00 debited on 06-01-26. Avl Bal Rs.1,230.00",
+            atMillis = 2_000L
+        )
+        assertTrue(store.accounts().isEmpty())
+        assertEquals(1230.00, store.pending().single().amount, 0.01)
+    }
+
+    @Test
+    fun removingTheLastAccountLeavesNoTotalRatherThanZero() {
+        val store = store()
+        val account = store.addAccount("Only account", "0001", 5000.00)!!
+        assertEquals(5000.00, AccountsResolver.resolve(store.accounts(), emptyList()).total!!, 0.01)
+
+        store.deleteAccount(account.id)
+
+        val view = AccountsResolver.resolve(accounts = store.accounts(), expenses = emptyList())
+        assertNull(view.total)
+        assertEquals(AccountsResolver.Source.NONE, view.totalSource)
+    }
+
+    // ---- Renaming -----------------------------------------------------------------------------
+
+    @Test
+    fun renamingKeepsTheBalanceAndTheDigitsMessagesMatchOn() {
+        val store = store()
+        val created = store.addAccount("My account", "0002", null)!!
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0002",
+            body = "Rs.20.00 debited from A/c XX0002 on 24-12-26. Avl Bal Rs.32.70",
+            atMillis = 1_000L
+        )
+
+        store.renameAccount(created.id, "Kotak salary")
+
+        val renamed = store.accounts().single()
+        assertEquals("Kotak salary", renamed.label)
+        assertEquals("0002", renamed.lastFour)
+        assertEquals(32.70, renamed.statedAmount!!, 0.01)
+        assertEquals(1_000L, renamed.statedAtMillis!!)
+
+        // A message that arrives afterwards still lands in the same account, name and all.
+        store.recordMessage(
+            sender = "AD-SAMPLEB",
+            lastFour = "0002",
+            body = "Rs.20.00 debited from A/c XX0002 on 25-12-26. Avl Bal Rs.12.70",
+            atMillis = 2_000L
+        )
+        val later = store.accounts().single()
+        assertEquals("Kotak salary", later.label)
+        assertEquals(12.70, later.statedAmount!!, 0.01)
+    }
+
+    @Test
+    fun renamingToNothingLeavesTheNameAlone() {
+        val store = store()
+        val created = store.addAccount("Kotak salary", "0002", 2500.00)!!
+
+        store.renameAccount(created.id, "   ")
+
+        assertEquals("Kotak salary", store.accounts().single().label)
+    }
+
+    @Test
+    fun renamingWorksAsOftenAsHeLikesAndNeverDuplicatesTheAccount() {
+        val store = store()
+        val created = store.addAccount("My account", "0002", 2500.00)!!
+
+        store.renameAccount(created.id, "Kotak salary")
+        store.renameAccount(created.id, "Kotak savings")
+        store.renameAccount(created.id, "Salary account")
+
+        val account = store.accounts().single()
+        assertEquals("Salary account", account.label)
+        assertEquals("a rename never adds an account", 1, store.accounts().size)
+        assertEquals(2500.00, account.manualAmount!!, 0.01)
+    }
 }

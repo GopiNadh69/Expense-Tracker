@@ -21,6 +21,17 @@ data class BankAccount(
     fun hasFigure(): Boolean =
         manualAmount != null || statedAmount != null || startingAmount != null
 
+    /**
+     * Whether this is the placeholder the first-run question leaves behind: a starting figure and
+     * nothing else. It stands for an account no message has named yet, so it must never sit beside
+     * the real account that figure belongs to.
+     */
+    fun isStartingPlaceholder(): Boolean =
+        startingAmount != null &&
+            statedAmount == null &&
+            manualAmount == null &&
+            lastFour == null
+
     /** When this account was last heard about, from a message or from the user. */
     fun lastSeenMillis(): Long? =
         listOfNotNull(statedAtMillis, manualAtMillis).maxOrNull()
