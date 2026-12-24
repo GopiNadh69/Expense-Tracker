@@ -424,6 +424,8 @@ fun MainAppScaffold() {
                         isAccountsSheetOpen = false
                         isAddAccountDialogOpen = true
                     },
+                    onDeleteAccount = { account -> viewModel.deleteAccount(account.id) },
+                    onRenameAccount = { account, label -> viewModel.renameAccount(account.id, label) },
                     onDismiss = { isAccountsSheetOpen = false }
                 )
             }

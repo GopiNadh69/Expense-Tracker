@@ -38,6 +38,10 @@ object AccountsResolver {
 
     fun resolve(accounts: List<BankAccount>, expenses: List<Expense>): View {
         val single = accounts.size == 1
+        // A typed starting figure standing beside an account that has been heard from is the same
+        // money counted twice, so it contributes nothing until it is adopted or the user gives it
+        // a figure of its own.
+        val someoneHeardFrom = accounts.any { it.statedAmount != null || it.manualAmount != null }
 
         val rows = accounts.map { account ->
             when {
@@ -45,6 +49,8 @@ object AccountsResolver {
                 account.statedAmount != null -> Row(account, account.statedAmount, account.statedAtMillis, Source.MESSAGE)
                 account.startingAmount != null && single ->
                     Row(account, estimate(account.startingAmount, expenses), null, Source.ESTIMATED)
+                account.startingAmount != null && someoneHeardFrom ->
+                    Row(account, null, null, Source.NONE)
                 account.startingAmount != null ->
                     Row(account, account.startingAmount, null, Source.ESTIMATED)
                 else -> Row(account, null, null, Source.NONE)

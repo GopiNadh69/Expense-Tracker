@@ -63,17 +63,40 @@ class AccountStore(context: Context) {
             manualAmount = balance,
             manualAtMillis = if (balance != null) System.currentTimeMillis() else null
         )
-        write(state.copy(accounts = state.accounts + account))
+        // A hand-added account takes over the first-run starting figure, the same way a messaged
+        // account does, so the two never describe the same money.
+        val placeholder = state.accounts.singleOrNull()?.takeIf { it.isStartingPlaceholder() }
+        val accounts = state.accounts.filterNot { it.id == (placeholder?.id ?: "") } +
+            account.copy(startingAmount = account.startingAmount ?: placeholder?.startingAmount)
+        write(state.copy(accounts = accounts))
         return account
+    }
+
+    /**
+     * Renames an account. The label is the only thing that changes: its balance, its dates and its
+     * last four stay, so a message that matched it before still matches it.
+     */
+    fun renameAccount(accountId: String, label: String) {
+        val trimmed = label.trim()
+        if (trimmed.isBlank()) return
+        val state = read()
+        write(
+            state.copy(
+                accounts = state.accounts.map {
+                    if (it.id == accountId) it.copy(label = trimmed) else it
+                }
+            )
+        )
     }
 
     /** Keeps a balance the user typed for one account, stamped with the moment they typed it. */
     fun setManualBalance(accountId: String, amount: Double) {
         val now = System.currentTimeMillis()
         val state = read()
+        val placeholder = state.accounts.singleOrNull()?.takeIf { it.isStartingPlaceholder() }
         write(
             state.copy(
-                accounts = state.accounts.map {
+                accounts = adoptPlaceholder(state.accounts, placeholder, accountId).map {
                     if (it.id == accountId) {
                         it.copy(manualAmount = amount, manualAtMillis = now)
                     } else {
@@ -127,6 +150,46 @@ class AccountStore(context: Context) {
     }
 
     /**
+     * Removes an account, and any sender assignment that pointed at it. The transactions stay: this
+     * is the balance sheet, not the ledger.
+     */
+    fun deleteAccount(accountId: String) {
+        val state = read()
+        write(
+            state.copy(
+                accounts = state.accounts.filterNot { it.id == accountId },
+                senders = state.senders.filterValues { it != accountId }
+            )
+        )
+    }
+
+    /**
+     * Moves the first-run starting figure onto the first account that has actually been heard
+     * from, and drops the placeholder it was sitting in.
+     *
+     * Without this the same money is counted twice: the typed figure as an estimate of its own,
+     * and the real balance from the message beside it. The figure is kept as the account's starting
+     * point, so it still backs the estimate if the account ever has no stated balance.
+     */
+    private fun adoptPlaceholder(
+        accounts: List<BankAccount>,
+        placeholder: BankAccount?,
+        targetId: String
+    ): List<BankAccount> {
+        if (placeholder == null || placeholder.id == targetId) return accounts
+
+        return accounts
+            .filterNot { it.id == placeholder.id }
+            .map {
+                if (it.id == targetId && it.startingAmount == null) {
+                    it.copy(startingAmount = placeholder.startingAmount)
+                } else {
+                    it
+                }
+            }
+    }
+
+    /**
      * Keeps the balance a message stated, against the account the message names or the one its
      * sender has been assigned to. A message that names no account and comes from a sender nobody
      * has assigned is held as a pending balance rather than guessed at.
@@ -139,6 +202,8 @@ class AccountStore(context: Context) {
 
         val state = read()
         var accounts = state.accounts
+        // The first-run placeholder, if this is the account it was waiting for.
+        val placeholder = accounts.singleOrNull()?.takeIf { it.isStartingPlaceholder() }
 
         val target = when {
             lastFour != null -> accounts.firstOrNull { it.lastFour == lastFour }
@@ -158,6 +223,8 @@ class AccountStore(context: Context) {
             write(state.copy(accounts = accounts, pending = pending))
             return true
         }
+
+        accounts = adoptPlaceholder(accounts, placeholder, target.id)
 
         // An older message never rolls a newer balance back.
         if (target.statedAtMillis == null || target.statedAtMillis <= atMillis) {

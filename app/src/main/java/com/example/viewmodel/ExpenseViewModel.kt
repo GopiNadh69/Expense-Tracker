@@ -261,6 +261,21 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         publishBalance()
     }
 
+    /** Renames an account, leaving its balance and its dates alone. */
+    fun renameAccount(accountId: String, label: String) {
+        accountStore.renameAccount(accountId, label)
+        publishBalance()
+    }
+
+    /**
+     * Removes an account and the sender assignments pointing at it. The transactions stay; only the
+     * balance sheet changes.
+     */
+    fun deleteAccount(accountId: String) {
+        accountStore.deleteAccount(accountId)
+        publishBalance()
+    }
+
     /** Removes a typed balance, falling back to the last message balance and then to the estimate. */
     fun clearManualBalance(accountId: String) {
         accountStore.clearManualBalance(accountId)
