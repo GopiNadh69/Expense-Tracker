@@ -51,6 +51,7 @@ import com.example.ui.components.BackupRestoreDialog
 import com.example.ui.components.ClearAllConfirmationDialog
 import com.example.ui.components.SetBalanceDialog
 import com.example.ui.components.StartingBalanceDialog
+import com.example.ui.components.pendingAmountText
 import com.example.ui.screens.*
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.ExpenseViewModel
@@ -448,7 +449,7 @@ fun MainAppScaffold() {
             assignSenderTo?.let { waiting ->
                 AssignAccountDialog(
                     sender = waiting.sender,
-                    amount = waiting.amount,
+                    amountText = pendingAmountText(waiting),
                     accounts = state.accounts.map { it.account },
                     onAssign = { accountId ->
                         viewModel.assignSender(waiting.sender, accountId)

@@ -339,7 +339,7 @@ private fun PendingRow(item: PendingBalance, onClick: () -> Unit) {
                 )
             }
             Text(
-                text = balanceAmountText(item.amount),
+                text = pendingAmountText(item),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1

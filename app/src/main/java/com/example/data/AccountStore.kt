@@ -13,6 +13,11 @@ import java.util.UUID
  * Kept as one small JSON object in SharedPreferences rather than a set of Room tables: there are a
  * handful of accounts, they need no query, and the SMS receiver reads this before the database is
  * open. The same object carries the sender assignments and the balances waiting to be assigned.
+ *
+ * Two kinds of sender knowledge live here. An assignment is what the user answered when a message
+ * named no account, and it is used as given. A remembered sender is one a message has already
+ * matched by its last four, which is how a later message from the same sender that carries no
+ * digits still finds its account.
  */
 class AccountStore(context: Context) {
 
@@ -23,7 +28,7 @@ class AccountStore(context: Context) {
 
     fun accounts(): List<BankAccount> = read().accounts
 
-    /** Balances from messages that named no account and came from an unassigned sender. */
+    /** Messages that named no account, waiting for their sender to be assigned to one. */
     fun pending(): List<PendingBalance> = read().pending
 
     fun hasAskedForStartingBalance(): Boolean =
@@ -129,21 +134,18 @@ class AccountStore(context: Context) {
     }
 
     /**
-     * Ties a sender to an account and moves that sender's waiting balance into it. From here on a
-     * message from that sender maps automatically.
+     * Ties a sender to an account and applies everything from that sender that was waiting. From
+     * here on a message from that sender maps automatically.
      */
     fun assignSender(sender: String, accountId: String) {
         val state = read()
-        val waiting = state.pending.firstOrNull { it.sender == sender }
+        // Oldest first, so a stated balance and the movements around it land in the order they
+        // happened.
+        val waiting = state.pending.filter { it.sender == sender }.sortedBy { it.atMillis }
 
         val accounts = state.accounts.map { account ->
-            if (account.id != accountId || waiting == null) {
-                account
-            } else if (account.statedAtMillis == null || account.statedAtMillis <= waiting.atMillis) {
-                account.copy(statedAmount = waiting.amount, statedAtMillis = waiting.atMillis)
-            } else {
-                account
-            }
+            if (account.id != accountId || waiting.isEmpty()) return@map account
+            waiting.fold(account) { current, pending -> current.applied(pending) }
         }
 
         write(
@@ -164,7 +166,12 @@ class AccountStore(context: Context) {
         write(
             state.copy(
                 accounts = state.accounts.filterNot { it.id == accountId },
-                senders = state.senders.filterValues { it != accountId }
+                senders = state.senders.filterValues { it != accountId },
+                // A sender that only ever wrote about the account being removed is unknown again,
+                // so its next message waits instead of landing nowhere.
+                seenSenders = state.seenSenders
+                    .mapValues { (_, ids) -> ids - accountId }
+                    .filterValues { it.isNotEmpty() }
             )
         )
     }
@@ -198,9 +205,14 @@ class AccountStore(context: Context) {
     /**
      * Keeps the balance a message stated, against the account the message names or the one its
      * sender has been assigned to. A message that names no account and comes from a sender nobody
-     * has assigned is held as a pending balance rather than guessed at.
+     * has assigned is held in the unsure list rather than guessed at.
      *
-     * Returns whether the message carried a balance at all.
+     * The account a message names is also remembered against its sender, so the next message from
+     * that sender lands in the same account even when it carries no digits of its own. A sender
+     * that has written about two accounts is left ambiguous on purpose: picking one would put
+     * money in the wrong place with nothing on screen to show for it.
+     *
+     * Returns whether the message was kept: on an account, or waiting for one.
      */
     fun recordMessage(
         sender: String,
@@ -228,16 +240,35 @@ class AccountStore(context: Context) {
                     // Past the guard the balance is held rather than dropped.
                     null
                 }
+            // What the user answered first, then what this sender's own messages have shown.
             else -> state.senders[sender]?.let { id -> accounts.firstOrNull { it.id == id } }
+                ?: seenAccountsOf(state, sender, accounts).singleOrNull()
+        }
+
+        // The account a message names is the account its sender writes about. Keeping that is what
+        // lets a later message from the same sender find its account without carrying the digits:
+        // before this, such a message was counted as income and its amount never reached an account.
+        var seenSenders = state.seenSenders
+        if (target != null && lastFour != null && sender.isNotBlank()) {
+            val known = seenSenders[sender] ?: emptySet()
+            seenSenders = seenSenders + (sender to (known + target.id))
         }
 
         if (target == null) {
-            // A balance can wait to be assigned; a bare amount cannot, because there is nothing to
-            // apply it to yet.
-            if (stated == null) return false
-            val pending = state.pending.filterNot { it.sender == sender } +
-                PendingBalance(sender = sender, amount = stated, atMillis = atMillis)
-            write(state.copy(accounts = accounts, pending = pending))
+            // Nothing is dropped for want of an account. A stated balance and a bare amount both
+            // wait here until the user says which account the sender belongs to; before this, a
+            // message that stated no balance was lost while its row sat in the ledger, which is how
+            // a credit could raise Income and leave the account untouched.
+            val carried = stated ?: amount ?: return false
+            val waiting = (state.pending +
+                PendingBalance(
+                    sender = sender,
+                    amount = carried,
+                    atMillis = atMillis,
+                    isStatedBalance = stated != null,
+                    isIncome = isIncome
+                )).takeLast(MAX_PENDING)
+            write(state.copy(accounts = accounts, pending = waiting))
             return true
         }
 
@@ -247,41 +278,79 @@ class AccountStore(context: Context) {
             if (account.id != target.id) return@map account
 
             if (stated != null) {
-                // An older message never rolls a newer balance back.
-                if (account.statedAtMillis != null && account.statedAtMillis > atMillis) return@map account
-                // A stated balance is the truth at that moment, so the movements before it are
-                // already inside it and are dropped.
-                return@map account.copy(
-                    statedAmount = stated,
-                    statedAtMillis = atMillis,
-                    adjustments = account.adjustments.filter { it.atMillis > atMillis }.takeLast(MAX_ADJUSTMENTS)
-                )
+                return@map account.stated(stated, atMillis)
             }
 
-            // No balance in the message: the account still moves by the amount. A message older
-            // than the figure already on the account is inside that figure, so it changes nothing.
-            val figureAt = maxOf(
-                account.statedAtMillis ?: 0L,
-                account.manualAtMillis ?: 0L
-            )
-            if (atMillis <= figureAt) return@map account
-
-            val delta = if (isIncome) amount ?: 0.0 else -(amount ?: 0.0)
-            if (delta == 0.0) return@map account
-            account.copy(
-                adjustments = (account.adjustments + BalanceAdjustment(atMillis, delta))
-                    .takeLast(MAX_ADJUSTMENTS)
-            )
+            account.movedBy(atMillis, if (isIncome) amount ?: 0.0 else -(amount ?: 0.0))
         }
-        write(state.copy(accounts = accounts, pending = state.pending.filterNot { it.sender == sender }))
+        write(
+            state.copy(
+                accounts = accounts,
+                seenSenders = seenSenders,
+                pending = state.pending.filterNot { it.sender == sender }
+            )
+        )
         return true
     }
+
+    /**
+     * A balance a message stated. It is the truth at that moment, so the movements before it are
+     * already inside it, and so is a figure the user typed before it - which is what the set-balance
+     * dialog has always told him: the typed figure holds until a bank message states a newer one.
+     */
+    private fun BankAccount.stated(amount: Double, atMillis: Long): BankAccount {
+        // An older message never rolls a newer balance back.
+        if (statedAtMillis != null && statedAtMillis > atMillis) return this
+        val typedBefore = manualAtMillis != null && manualAtMillis <= atMillis
+        return copy(
+            statedAmount = amount,
+            statedAtMillis = atMillis,
+            manualAmount = if (typedBefore) null else manualAmount,
+            manualAtMillis = if (typedBefore) null else manualAtMillis,
+            adjustments = adjustments.filter { it.atMillis > atMillis }.takeLast(MAX_ADJUSTMENTS)
+        )
+    }
+
+    /**
+     * A message that states no balance still moves the account by the amount it carried. A message
+     * older than the figure already on the account is inside that figure, so it changes nothing.
+     */
+    private fun BankAccount.movedBy(atMillis: Long, delta: Double): BankAccount {
+        val figureAt = maxOf(statedAtMillis ?: 0L, manualAtMillis ?: 0L)
+        if (atMillis <= figureAt) return this
+        if (delta == 0.0) return this
+        return copy(
+            adjustments = (adjustments + BalanceAdjustment(atMillis, delta)).takeLast(MAX_ADJUSTMENTS)
+        )
+    }
+
+    /** A message that could not be tied to an account, applied now that the user has named one. */
+    private fun BankAccount.applied(pending: PendingBalance): BankAccount =
+        if (pending.isStatedBalance) {
+            stated(pending.amount, pending.atMillis)
+        } else {
+            movedBy(pending.atMillis, if (pending.isIncome) pending.amount else -pending.amount)
+        }
+
+    /**
+     * The accounts this sender's earlier messages have named. One of them answers a message with no
+     * digits of its own; none, or more than one, does not.
+     */
+    private fun seenAccountsOf(
+        state: State,
+        sender: String,
+        accounts: List<BankAccount>
+    ): List<BankAccount> =
+        (state.seenSenders[sender] ?: emptySet()).mapNotNull { id ->
+            accounts.firstOrNull { it.id == id }
+        }
 
     // ---- storage ---------------------------------------------------------------------------
 
     private data class State(
         val accounts: List<BankAccount> = emptyList(),
         val senders: Map<String, String> = emptyMap(),
+        val seenSenders: Map<String, Set<String>> = emptyMap(),
         val pending: List<PendingBalance> = emptyList(),
         val askedForStarting: Boolean = false
     )
@@ -315,17 +384,31 @@ class AccountStore(context: Context) {
                 assignments.keys().forEach { sender -> senders[sender] = assignments.optString(sender) }
             }
 
+            val seenSenders = mutableMapOf<String, Set<String>>()
+            root.optJSONObject("seenSenders")?.let { seen ->
+                seen.keys().forEach { sender ->
+                    val stored = seen.optJSONArray(sender) ?: return@forEach
+                    val ids = (0 until stored.length())
+                        .mapNotNull { index -> stored.optString(index).takeIf { it.isNotBlank() } }
+                        .toSet()
+                    if (ids.isNotEmpty()) seenSenders[sender] = ids
+                }
+            }
+
             val pending = root.optJSONArray("pending").mapObjects { item ->
                 PendingBalance(
                     sender = item.optString("sender"),
                     amount = item.optDouble("amount", 0.0),
-                    atMillis = item.optLong("atMillis", 0L)
+                    atMillis = item.optLong("atMillis", 0L),
+                    isStatedBalance = item.optBoolean("isStatedBalance", true),
+                    isIncome = item.optBoolean("isIncome", false)
                 )
             }.filter { it.sender.isNotBlank() }
 
             State(
                 accounts = accounts,
                 senders = senders,
+                seenSenders = seenSenders,
                 pending = pending,
                 askedForStarting = root.optBoolean("askedForStarting", false)
             )
@@ -370,6 +453,14 @@ class AccountStore(context: Context) {
         state.senders.forEach { (sender, accountId) -> senders.put(sender, accountId) }
         root.put("senders", senders)
 
+        val seenSenders = JSONObject()
+        state.seenSenders.forEach { (sender, ids) ->
+            val list = JSONArray()
+            ids.forEach { id -> list.put(id) }
+            seenSenders.put(sender, list)
+        }
+        root.put("seenSenders", seenSenders)
+
         val pending = JSONArray()
         state.pending.forEach { waiting ->
             pending.put(
@@ -377,6 +468,8 @@ class AccountStore(context: Context) {
                     put("sender", waiting.sender)
                     put("amount", waiting.amount)
                     put("atMillis", waiting.atMillis)
+                    put("isStatedBalance", waiting.isStatedBalance)
+                    put("isIncome", waiting.isIncome)
                 }
             )
         }
@@ -423,6 +516,9 @@ class AccountStore(context: Context) {
 
         /** How many unstated movements an account keeps. Older ones are inside the last figure. */
         const val MAX_ADJUSTMENTS = 200
+
+        /** How many unplaced messages wait in the unsure list before the oldest are let go. */
+        const val MAX_PENDING = 50
 
         private const val PREFS_NAME = "expense_tracker_accounts"
         private const val KEY_STATE = "accounts_state"

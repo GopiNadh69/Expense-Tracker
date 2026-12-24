@@ -55,8 +55,15 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
         Pattern.CASE_INSENSITIVE
     )
 
-    // Account mask: ending 4012, A/c XX8921, acct *1234
-    private val accountPattern = Pattern.compile("""(?:ending|a/c|acct|card)\s*(?:no\.?)?\s*([xX\*]*[0-9]{4})""", Pattern.CASE_INSENSITIVE)
+    // The account a message names: "A/c XX8921", "Account No: 8921", "AC8921", "card ending 4012".
+    // Indian banks write this every way there is - with a slash and without, "Ac", "Acct" and
+    // "Account", "No." or "No:" or neither, a space before the digits or none, and sometimes the
+    // full number with no masking at all. Reading only "ending", "a/c", "acct" and "card" lost
+    // every other form, so a message that named its account was treated as naming none.
+    private val accountPattern = Pattern.compile(
+        """\b(?:ending|a/c|account|acct|acc|ac|card)(?![a-z])[.\s:/\-]*(?:no\.?|number\.?|num\.?)?[.\s:/\-]*([xX\*]*[0-9]{4,})""",
+        Pattern.CASE_INSENSITIVE
+    )
 
     fun parse(smsText: String): ParsedBankMessage {
         val cleanText = smsText.trim()
@@ -99,11 +106,16 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
             }
         }
 
-        // 3. Extract Account Mask
+        // 3. Extract Account Mask. Only the last four digits identify the account, and a message
+        // may print the whole number with nothing masked: reading the first four there invented an
+        // account that does not exist and left the real one untouched.
         var accountMask: String? = null
         val acctMatcher = accountPattern.matcher(cleanText)
         if (acctMatcher.find()) {
-            accountMask = acctMatcher.group(1)?.replace(Regex("[^0-9]"), "")
+            accountMask = acctMatcher.group(1)
+                ?.replace(Regex("[^0-9]"), "")
+                ?.takeLast(4)
+                ?.takeIf { it.length == 4 }
         }
 
         // 4. Determine Type (Expense vs Income)

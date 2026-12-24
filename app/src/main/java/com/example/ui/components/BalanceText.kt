@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import com.example.data.AccountsResolver
+import com.example.data.PendingBalance
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -12,6 +13,17 @@ import java.util.Locale
  */
 fun balanceAmountText(amount: Double?): String =
     amount?.let { "₹${String.format(Locale.US, "%.2f", it)}" } ?: "—"
+
+/**
+ * How a waiting message's figure is written: a balance the message stated, or the amount it moved,
+ * signed the way it will move the account once the sender is assigned.
+ */
+fun pendingAmountText(pending: PendingBalance): String =
+    if (pending.isStatedBalance) {
+        balanceAmountText(pending.amount)
+    } else {
+        (if (pending.isIncome) "+" else "-") + balanceAmountText(pending.amount)
+    }
 
 fun balanceFootnoteText(
     source: AccountsResolver.Source,
