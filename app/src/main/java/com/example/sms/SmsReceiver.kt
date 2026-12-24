@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
 import android.util.Log
+import com.example.data.BalanceStore
 import com.example.data.ExpenseRepository
 import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
@@ -86,6 +87,8 @@ class SmsReceiver : BroadcastReceiver() {
                         Log.e("SmsReceiver", "Could not write the SMS to the ledger", written.exceptionOrNull())
                     }
 
+                    val receivedAt = System.currentTimeMillis()
+
                     // The message is kept as history of what was added, and marked as written
                     // only when the ledger row actually went in.
                     repository.addSmsLog(
@@ -99,9 +102,13 @@ class SmsReceiver : BroadcastReceiver() {
                             parsedType = parsed.type,
                             isProcessed = written.isSuccess,
                             expenseId = written.getOrNull(),
-                            receivedAtMillis = System.currentTimeMillis()
+                            receivedAtMillis = receivedAt
                         )
                     )
+
+                    // A message that states the balance left in the account is the most reliable
+                    // balance the app will ever see, so it is kept with the time it arrived.
+                    BalanceStore(context.applicationContext).recordFromMessage(body, receivedAt)
                 } catch (e: Exception) {
                     Log.e("SmsReceiver", "Failed to log SMS", e)
                 } finally {

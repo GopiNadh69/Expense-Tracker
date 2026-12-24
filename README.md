@@ -33,13 +33,14 @@ There is a phone-only version of this page with the same screenshots and a downl
 - **Manual entries.** Add or edit a transaction in a bottom sheet. As you type the merchant name, the classifier suggests a category and pre-selects it, and you can override it.
 - **Bank SMS.** Paste a bank message or receive one, and the app pulls out the amount, the merchant, the last four digits of the card or account, and whether it is money in or money out. It then predicts a category with a multinomial Naive Bayes classifier written in Kotlin, and shows the maths behind the prediction.
 - **Receipt OCR.** Pick a photo of a receipt. Google's ML Kit reads the text on the device, and a parser pulls out merchant, date, total, tax and line items, then classifies the purchase.
+- **Current balance.** The middle card of the summary row shows what is in the account. A figure a bank message states is used as it stands, stamped with the time that message arrived, so the card can show how fresh it is. Tap the card to set or correct the figure by hand: a typed balance counts the same way and is stamped with the time it was typed, and clearing it goes back to the last message balance. Until either exists, the card counts from the balance entered at first run, plus money in, minus money out. With nothing at all, it shows a dash rather than a zero.
 - **Dashboard.** Totals for a day, week, month, year or all time, with previous and next period navigation, a category breakdown, and an interactive glass jar that fills with balls sized by category spend.
 - **Optional account.** Sign in with Google on the Account screen, set a local passphrase, or neither. Nothing is gated behind it: the app opens straight into the dashboard, and "Continue Without an Account" is one tap away. Neither option encrypts the ledger.
 - **Backup and restore.** JSON snapshots written to app storage, a "clear everything but back it up first" flow, export and import through the system file picker, and sharing a backup file through the share sheet.
 
 ## The five screens
 
-**Dashboard.** Three summary cards (Spent, Income, Net), a timeframe selector across the top, a category breakdown, the expense jar, and the transaction list for the selected period. A floating button opens the add sheet.
+**Dashboard.** Three summary cards (Spent, current balance, Income), a timeframe selector across the top, a category breakdown, the expense jar, and the transaction list for the selected period. A floating button opens the add sheet.
 
 The jar is drawn entirely with Compose `Canvas`: a glass body, a falling-ball physics loop with gravity, bounce damping and wall collisions, and balls coloured and sized by category. Tapping a category in the legend boosts the balls of that category, and shaking the phone shakes the jar. It is a visualisation, not a chart, but the number of balls and their sizes are derived from the real category totals.
 
@@ -85,10 +86,13 @@ app/src/main/java/com/example/
 │ ├── ExpenseDao.kt observe, insert, update, delete, count
 │ ├── SmsLogDao.kt observe, insert, mark processed
 │ ├── ExpenseRepository.kt wraps the DAOs, returns Result, seeds first-run sample data
+│ ├── BalanceResolver.kt which balance the dashboard shows, and where it came from
+│ ├── BalanceStore.kt the stated balance and the starting balance, in SharedPreferences
 │ └── LocalBackupManager.kt JSON snapshots, export/import via SAF, share file
 ├── ml/
 │ ├── NaiveBayesClassifier.kt tokeniser, seeded training data, classify() with full explanation
 │ ├── BankSmsParser.kt regex layer for amount / merchant / account mask / income, plus templates
+│ ├── SmsBalanceParser.kt the balance a message states, when it states one
 │ └── ReceiptOcrParser.kt ML Kit wrapper, receipt text parser, sample receipt bitmaps
 ├── auth/ optional account: PBKDF2 passphrase, Google sign-in, account store
 ├── sms/SmsReceiver.kt BroadcastReceiver for incoming SMS
@@ -108,7 +112,7 @@ app/src/main/java/com/example/
 - `expenses` (`id` TEXT primary key, amount, category, merchant, type, paymentMethod, source, rawText, confidence, notes, dateMillis, createdAtMillis, updatedAtMillis)
 - `sms_logs` (`id`, sender, body, parsedAmount, parsedMerchant, predictedCategory, confidence, isProcessed, receivedAtMillis, createdAtMillis)
 
-`source` records where a row came from: `MANUAL`, `SMS_AUTO` or `OCR_RECEIPT`. `rawText` keeps the original SMS or the OCR text so a row can always be traced back to what produced it.
+`source` records where a row came from: `MANUAL`, `SMS_AUTO`, `OCR_RECEIPT`, or `SAMPLE` for the demo rows a fresh install seeds, which never count towards the balance. `rawText` keeps the original SMS or the OCR text so a row can always be traced back to what produced it.
 
 **Backups.** `LocalBackupManager` writes two files into `filesDir/backups`: a timestamped snapshot and `latest_backup.json`. The format is a small JSON envelope:
 
@@ -289,7 +293,7 @@ The SMS permission must be granted for the receiver to fire.
 
 The first Robolectric run downloads its Android runtime jars, so it needs network access once.
 
-Fourteen test classes, 63 tests:
+Fifteen test classes, 83 tests:
 
 | File | What it covers |
 | --- | --- |
@@ -306,6 +310,7 @@ Fourteen test classes, 63 tests:
 | `SmsAutoAddTest.kt` | 7 tests: the rule itself - a message with an amount is recorded as a spend or as income, one without an amount is dropped, and a low category confidence never holds a debit back |
 | `SmsAutoAddPathTest.kt` | 5 tests: six debit formats and three credit formats go from message to ledger row with no approval step, a mixed month keeps Spent and Income apart, and a message with no amount writes nothing |
 | `SmsHistoryEditTest.kt` | 6 tests: correcting an amount and direction moves the money between Spent and Income in one step, the history row shows the correction, deleting keeps the message and drops the ledger row, and a repeat delivery does not overwrite a correction |
+| `BalanceTest.kt` | 20 tests: the balance formats read out of a message, a spending limit that is not a balance, a stated zero that is a real figure, which source wins when several exist, a typed balance and what clearing it falls back to, the demo rows not moving the balance, and an older message never rolling a newer balance back |
 | `SmsReceiverPathTest.kt` | 3 tests: the receiver's own order for real bank messages - sender, verb, parse, decide, write, totals - the two checks that can drop a message silently, and a bank missing from the sender allowlist still getting in when the message is a transaction |
 
 Most of these pin behaviour rather than measure quality: the classification cases are close paraphrases of the seeded sentences, and the parser cases are the app's own demo templates. `BankSmsClassifierEvalTest` is the one that measures accuracy on messages the model has not seen, and `BankSmsFormatsTest` is the one that fails if a real bank format stops parsing.

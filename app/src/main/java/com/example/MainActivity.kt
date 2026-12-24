@@ -38,10 +38,13 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.BalanceResolver
 import com.example.model.Expense
 import com.example.ui.components.AddEditExpenseSheet
 import com.example.ui.components.BackupRestoreDialog
 import com.example.ui.components.ClearAllConfirmationDialog
+import com.example.ui.components.SetBalanceDialog
+import com.example.ui.components.StartingBalanceDialog
 import com.example.ui.screens.*
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.ExpenseViewModel
@@ -84,6 +87,7 @@ fun MainAppScaffold() {
     var isAddEditSheetOpen by remember { mutableStateOf(false) }
     var isClearAllDialogOpen by remember { mutableStateOf(false) }
     var isBackupRestoreDialogOpen by remember { mutableStateOf(false) }
+    var isBalanceDialogOpen by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.statusNotification) {
@@ -216,7 +220,8 @@ fun MainAppScaffold() {
                         onNavigateToSms = { currentScreen = AppScreen.SMS_DETECTOR },
                         onNavigateToOcr = { currentScreen = AppScreen.RECEIPT_OCR },
                         onRequestClearAll = { isClearAllDialogOpen = true },
-                        onRequestBackupRestore = { isBackupRestoreDialogOpen = true }
+                        onRequestBackupRestore = { isBackupRestoreDialogOpen = true },
+                        onBalanceClicked = { isBalanceDialogOpen = true }
                     )
                 }
                 AppScreen.TRANSACTIONS -> {
@@ -352,6 +357,31 @@ fun MainAppScaffold() {
                         }
                     },
                     onDismiss = { isBackupRestoreDialogOpen = false }
+                )
+            }
+
+            // Tapping the balance card sets or corrects the figure by hand.
+            if (isBalanceDialogOpen) {
+                SetBalanceDialog(
+                    currentAmount = state.balanceAmount,
+                    canClear = state.balanceSource == BalanceResolver.Source.MANUAL,
+                    onSave = { amount ->
+                        viewModel.setManualBalance(amount)
+                        isBalanceDialogOpen = false
+                    },
+                    onClear = {
+                        viewModel.clearManualBalance()
+                        isBalanceDialogOpen = false
+                    },
+                    onDismiss = { isBalanceDialogOpen = false }
+                )
+            }
+
+            // The one question asked on first open: the balance in the account, skippable.
+            if (state.shouldAskStartingBalance) {
+                StartingBalanceDialog(
+                    onSave = { amount -> viewModel.setStartingBalance(amount) },
+                    onSkip = { viewModel.skipStartingBalance() }
                 )
             }
         }
