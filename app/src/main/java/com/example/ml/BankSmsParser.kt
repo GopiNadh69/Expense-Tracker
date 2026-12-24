@@ -27,7 +27,7 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
     // any comma placement so Indian lakh grouping (Rs.1,23,456.78) is read as one number.
     private val amountPatterns = listOf(
         Pattern.compile("""(?:USD|INR|Rs\.?|EUR|GBP|₹|\$|€|£)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", Pattern.CASE_INSENSITIVE),
-        Pattern.compile("""(?:debited|charged|spent|paid|credited|received|withdrawn)\s+(?:by|with|for)?\s*(?:USD|INR|Rs\.?|₹|\$|€|£)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("""(?:debited|debit|charged|spent|paid|credited|credit|received|withdrawn)\s+(?:by|with|for|of)?\s*(?:USD|INR|Rs\.?|₹|\$|€|£)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", Pattern.CASE_INSENSITIVE),
         Pattern.compile("""(?:amount|sum)\s+of\s+(?:USD|INR|Rs\.?|₹|\$|€|£)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", Pattern.CASE_INSENSITIVE)
     )
 
@@ -147,7 +147,8 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
      * either money out or money in, and the app has to pick one.
      *
      * Banks word a credit in more ways than "credited": "credit", "deposit", "received",
-     * "reversed". Reading only the -ed forms sent real credits to Spent. The debit side has the
+     * "reversed", "added", and the bare "CR" that an alert puts next to the amount. Reading only
+     * the -ed forms sent real credits to Spent, and missing "CR" lost the message altogether. The debit side has the
      * same problem in reverse - a UPI alert often says only "Sent Rs.280 to swiggy@ybl", with no
      * "debited" in it at all - so "sent" counts as money leaving.
      *
@@ -206,13 +207,18 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
         // was held back as if the direction were unclear.
         private val DEBIT_WORDS = words(
             "debited", "debit", "withdrawn", "withdrawal", "spent", "charged", "paid",
-            "purchase", "sent", "paid to", "sent to", "transferred to"
+            "purchase", "sent", "paid to", "sent to", "transferred to", "deducted",
+            // A bank that writes its alert as "Rs.500.00 DR" says the same thing in two letters.
+            "dr"
         )
 
         // Words that mean money arrived.
         private val CREDIT_WORDS = words(
-            "credited", "credit", "deposited", "deposit", "received", "refund",
-            "reversed", "salary", "stipend", "transferred from", "received from"
+            "credited", "credit", "deposited", "deposit", "received", "refund", "refunded",
+            "reversed", "reversal", "salary", "stipend", "transferred from", "received from",
+            // The other half of "DR": an alert written as "Rs.500.00 CR" is money in, and the
+            // words above did not include it, so the message was dropped before anything read it.
+            "cr", "added", "inward"
         )
 
         private fun words(vararg forms: String): List<Pattern> =

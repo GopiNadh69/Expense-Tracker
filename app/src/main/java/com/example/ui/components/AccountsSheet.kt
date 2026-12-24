@@ -62,6 +62,7 @@ fun AccountsSheet(
     onAddAccount: () -> Unit,
     onDeleteAccount: (BankAccount) -> Unit,
     onRenameAccount: (BankAccount, String) -> Unit,
+    onShowMessages: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var pendingDelete by remember { mutableStateOf<BankAccount?>(null) }
@@ -102,6 +103,15 @@ fun AccountsSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline
             )
+
+            // What the app did with each message it has handled, for when a figure does not move
+            // the way a message says it should.
+            TextButton(
+                onClick = onShowMessages,
+                modifier = Modifier.testTag("accounts_messages_button")
+            ) {
+                Text("Recent messages")
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 

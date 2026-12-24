@@ -1,5 +1,6 @@
 package com.example.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import java.text.SimpleDateFormat
@@ -24,7 +25,11 @@ data class SmsMessageLog(
     // ledger row was written with.
     val parsedType: String = "EXPENSE",
     val receivedAtMillis: Long = System.currentTimeMillis(),
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    // Where the message ended up: an account id, waiting to be assigned, or the reason it was not
+    // used. Empty on rows written before this was kept. See SmsRouting.
+    @ColumnInfo(defaultValue = "''")
+    val routing: String = ""
 ) {
     fun formattedReceivedAt(): String {
         return SimpleDateFormat("MMM dd, yyyy hh:mm a", Locale.getDefault()).format(Date(receivedAtMillis))

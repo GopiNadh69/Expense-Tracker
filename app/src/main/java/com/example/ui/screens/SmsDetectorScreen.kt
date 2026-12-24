@@ -503,18 +503,21 @@ fun SmsDetectorScreen(
             }
         }
 
-        // Detected SMS History
-        if (uiState.smsLogs.isNotEmpty()) {
+        // Detected SMS History. Only the messages that became a ledger row are listed here; the
+        // ones that were dropped have nothing to edit, and the accounts sheet says what happened to
+        // them under "Recent messages".
+        val historyLogs = uiState.smsLogs.filter { it.expenseId != null || it.routing.isEmpty() }
+        if (historyLogs.isNotEmpty()) {
             item {
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "SMS History (${uiState.smsLogs.size})",
+                    text = "SMS History (${historyLogs.size})",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
             }
 
-            items(uiState.smsLogs) { log ->
+            items(historyLogs) { log ->
                 Card(
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(

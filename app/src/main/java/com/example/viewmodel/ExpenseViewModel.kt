@@ -12,7 +12,9 @@ import com.example.data.BudgetStore
 import com.example.data.ExpenseRepository
 import com.example.data.LedgerTotals
 import com.example.data.LocalBackupManager
+import com.example.data.MessageRouting
 import com.example.data.PendingBalance
+import com.example.data.SmsRouting
 import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
 import com.example.ml.ParsedBankMessage
@@ -576,16 +578,15 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(lastParsedSms = parsed) }
 
         // A pasted message moves the account just as a received one does.
-        if (
-            accountStore.recordMessage(
-                sender = sender,
-                lastFour = parsed.accountMask,
-                body = smsBody,
-                atMillis = System.currentTimeMillis(),
-                amount = parsed.amount,
-                isIncome = parsed.type == "INCOME"
-            )
-        ) {
+        val routed = accountStore.recordMessage(
+            sender = sender,
+            lastFour = parsed.accountMask,
+            body = smsBody,
+            atMillis = System.currentTimeMillis(),
+            amount = parsed.amount,
+            isIncome = parsed.type == "INCOME"
+        )
+        if (routed != MessageRouting.NotStored) {
             publishBalance()
         }
 
@@ -599,7 +600,8 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
                     predictedCategory = parsed.predictedCategory.displayName,
                     confidence = parsed.confidence,
                     isProcessed = false,
-                    receivedAtMillis = System.currentTimeMillis()
+                    receivedAtMillis = System.currentTimeMillis(),
+                    routing = SmsRouting.of(routed)
                 )
             ).onSuccess { logId -> lastSmsLogId = logId }
         }

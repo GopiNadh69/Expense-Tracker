@@ -212,7 +212,8 @@ class AccountStore(context: Context) {
      * that has written about two accounts is left ambiguous on purpose: picking one would put
      * money in the wrong place with nothing on screen to show for it.
      *
-     * Returns whether the message was kept: on an account, or waiting for one.
+     * Returns where the message went: on an account, waiting for one, or nowhere because there was
+     * nothing to store.
      */
     fun recordMessage(
         sender: String,
@@ -221,10 +222,10 @@ class AccountStore(context: Context) {
         atMillis: Long,
         amount: Double? = null,
         isIncome: Boolean = false
-    ): Boolean {
+    ): MessageRouting {
         val stated = SmsBalanceParser.read(body)
-        if (stated == null && (amount == null || amount <= 0.0)) return false
-        if (stated != null && stated < 0.0) return false
+        if (stated == null && (amount == null || amount <= 0.0)) return MessageRouting.NotStored
+        if (stated != null && stated < 0.0) return MessageRouting.NotStored
 
         val state = read()
         var accounts = state.accounts
@@ -259,7 +260,7 @@ class AccountStore(context: Context) {
             // wait here until the user says which account the sender belongs to; before this, a
             // message that stated no balance was lost while its row sat in the ledger, which is how
             // a credit could raise Income and leave the account untouched.
-            val carried = stated ?: amount ?: return false
+            val carried = stated ?: amount ?: return MessageRouting.NotStored
             val waiting = (state.pending +
                 PendingBalance(
                     sender = sender,
@@ -269,7 +270,7 @@ class AccountStore(context: Context) {
                     isIncome = isIncome
                 )).takeLast(MAX_PENDING)
             write(state.copy(accounts = accounts, pending = waiting))
-            return true
+            return MessageRouting.Waiting
         }
 
         accounts = adoptPlaceholder(accounts, placeholder, target.id)
@@ -290,7 +291,7 @@ class AccountStore(context: Context) {
                 pending = state.pending.filterNot { it.sender == sender }
             )
         )
-        return true
+        return MessageRouting.Applied(target.id)
     }
 
     /**
