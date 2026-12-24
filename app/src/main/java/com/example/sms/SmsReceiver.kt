@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
 import android.util.Log
-import com.example.data.BalanceStore
+import com.example.data.AccountStore
 import com.example.data.ExpenseRepository
 import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
@@ -107,8 +107,14 @@ class SmsReceiver : BroadcastReceiver() {
                     )
 
                     // A message that states the balance left in the account is the most reliable
-                    // balance the app will ever see, so it is kept with the time it arrived.
-                    BalanceStore(context.applicationContext).recordFromMessage(body, receivedAt)
+                    // balance the app will ever see, so it is kept with the time it arrived,
+                    // against the account the message names or the one its sender belongs to.
+                    AccountStore(context.applicationContext).recordMessage(
+                        sender = sender,
+                        lastFour = parsed.accountMask,
+                        body = body,
+                        atMillis = receivedAt
+                    )
                 } catch (e: Exception) {
                     Log.e("SmsReceiver", "Failed to log SMS", e)
                 } finally {

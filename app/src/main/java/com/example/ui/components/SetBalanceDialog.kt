@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -18,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.AccountStore
 import java.util.Locale
 
 /**
@@ -34,7 +36,10 @@ fun SetBalanceDialog(
     canClear: Boolean,
     onSave: (Double) -> Unit,
     onClear: () -> Unit,
-    onDismiss: () -> Unit
+    onAddAnotherAccount: () -> Unit,
+    canAddAccount: Boolean = true,
+    onDismiss: () -> Unit,
+    accountLabel: String? = null
 ) {
     var text by remember {
         mutableStateOf(currentAmount?.let { String.format(Locale.US, "%.2f", it) } ?: "")
@@ -44,7 +49,7 @@ fun SetBalanceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Set your balance") },
+        title = { Text(if (accountLabel == null) "Set your balance" else "Set balance · $accountLabel") },
         text = {
             Column {
                 Text(
@@ -69,6 +74,20 @@ fun SetBalanceDialog(
                     ) {
                         Text("Clear the balance I typed")
                     }
+                }
+                if (canAddAccount) {
+                    TextButton(
+                        onClick = onAddAnotherAccount,
+                        modifier = Modifier.testTag("set_balance_add_account")
+                    ) {
+                        Text("Add another account")
+                    }
+                } else {
+                    Text(
+                        text = "You can track up to ${AccountStore.MAX_ACCOUNTS} accounts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
                 }
             }
         },

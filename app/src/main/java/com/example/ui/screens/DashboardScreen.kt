@@ -29,15 +29,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.BalanceResolver
 import com.example.model.Expense
 import com.example.model.ExpenseCategory
+import com.example.ui.components.balanceAmountText
+import com.example.ui.components.balanceFootnoteText
 import com.example.ui.components.ExpenseCard
 import com.example.ui.components.InteractiveExpenseJar
 import com.example.ui.components.TimeframeSelector
 import com.example.viewmodel.ExpenseUiState
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -57,17 +56,8 @@ fun DashboardScreen(
     modifier: Modifier = Modifier
 ) {
     // A dash, not a zero, when there is no balance to show: a zero would read as an empty account.
-    val balanceText = state.balanceAmount
-        ?.let { "₹${String.format(Locale.US, "%.2f", it)}" }
-        ?: "—"
-    val balanceFootnote = when (state.balanceSource) {
-        BalanceResolver.Source.MANUAL,
-        BalanceResolver.Source.MESSAGE -> state.balanceAsOfMillis
-            ?.let { "as of " + SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(Date(it)) }
-            ?: "from a bank message"
-        BalanceResolver.Source.CALCULATED -> "estimated"
-        BalanceResolver.Source.NONE -> "no balance yet"
-    }
+    val balanceText = balanceAmountText(state.balanceAmount)
+    val balanceFootnote = balanceFootnoteText(state.balanceSource, state.balanceAsOfMillis)
 
     Scaffold(
         floatingActionButton = {

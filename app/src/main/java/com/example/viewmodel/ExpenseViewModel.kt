@@ -4,13 +4,15 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AccountStore
+import com.example.data.AccountsResolver
 import com.example.data.BackupFileSummary
-import com.example.data.BalanceResolver
-import com.example.data.BalanceStore
+import com.example.data.BankAccount
 import com.example.data.BudgetStore
 import com.example.data.ExpenseRepository
 import com.example.data.LedgerTotals
 import com.example.data.LocalBackupManager
+import com.example.data.PendingBalance
 import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
 import com.example.ml.ParsedBankMessage
@@ -42,12 +44,13 @@ data class ExpenseUiState(
     val totalExpense: Double = 0.0,
     val totalIncome: Double = 0.0,
     val netBalance: Double = 0.0,
-    // The balance shown on the dashboard: the figure a bank message stated when there is one,
-    // otherwise the starting balance plus income minus spending. Null means there is nothing to
-    // show yet, and the dashboard prints a dash rather than a zero.
+    // The balance shown on the dashboard: the total across the accounts that have a figure. Null
+    // means nothing is known yet, and the dashboard prints a dash rather than a zero.
     val balanceAmount: Double? = null,
     val balanceAsOfMillis: Long? = null,
-    val balanceSource: BalanceResolver.Source = BalanceResolver.Source.NONE,
+    val balanceSource: AccountsResolver.Source = AccountsResolver.Source.NONE,
+    val accounts: List<AccountsResolver.Row> = emptyList(),
+    val pendingBalances: List<PendingBalance> = emptyList(),
     val shouldAskStartingBalance: Boolean = false,
     val pieSlices: List<PieSliceData> = emptyList(),
     val categoryBreakdown: Map<ExpenseCategory, Double> = emptyMap(),
@@ -71,7 +74,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     private val repository = ExpenseRepository(application.applicationContext)
     val backupManager = LocalBackupManager(application.applicationContext)
     private val budgetStore = BudgetStore(application.applicationContext)
-    private val balanceStore = BalanceStore(application.applicationContext)
+    private val accountStore = AccountStore(application.applicationContext)
 
     private val _uiState = MutableStateFlow(ExpenseUiState())
     val uiState: StateFlow<ExpenseUiState> = _uiState.asStateFlow()
@@ -88,8 +91,8 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 budgets = budgetStore.getAll(),
-                shouldAskStartingBalance = !balanceStore.hasAskedForStartingBalance() &&
-                    balanceStore.startingBalance() == null
+                shouldAskStartingBalance = !accountStore.hasAskedForStartingBalance() &&
+                    accountStore.accounts().isEmpty()
             )
         }
         observeData()
@@ -114,7 +117,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
                             current.searchQuery,
                             current.selectedCategoryFilter
                         )
-                        val balance = resolveBalance(expenses)
+                        val accountsView = resolveAccounts(expenses)
                         current.copy(
                             allExpenses = expenses,
                             filteredExpenses = recalculated.filtered,
@@ -123,9 +126,11 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
                             netBalance = recalculated.netBalance,
                             pieSlices = recalculated.slices,
                             categoryBreakdown = recalculated.categoryTotals,
-                            balanceAmount = balance.amount,
-                            balanceAsOfMillis = balance.asOfMillis,
-                            balanceSource = balance.source,
+                            balanceAmount = accountsView.total,
+                            balanceAsOfMillis = accountsView.totalAsOfMillis,
+                            balanceSource = accountsView.totalSource,
+                            accounts = accountsView.rows,
+                            pendingBalances = accountStore.pending(),
                             isLoading = false
                         )
                     }
@@ -231,57 +236,79 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Stores the balance the user typed at first run. It is the starting point the dashboard
-     * counts from until a bank message states a balance of its own.
+     * Stores the balance the user typed at first run. It becomes the starting figure of the first
+     * account, which is what the card counts from until a message or a typed balance replaces it.
      */
     fun setStartingBalance(amount: Double) {
-        balanceStore.setStartingBalance(amount)
-        balanceStore.markStartingBalanceAsked()
+        accountStore.startWithStartingBalance(amount)
+        accountStore.markStartingBalanceAsked()
         _uiState.update { it.copy(shouldAskStartingBalance = false) }
         publishBalance()
     }
 
-    /** Dismisses the first-run question without a starting balance. It is not asked again. */
+    /** Dismisses the first-run question without a balance. It is not asked again. */
     fun skipStartingBalance() {
-        balanceStore.markStartingBalanceAsked()
+        accountStore.markStartingBalanceAsked()
         _uiState.update { it.copy(shouldAskStartingBalance = false) }
     }
 
     /**
-     * Stores a balance the user typed on the card. It counts as a stated figure: it wins over the
-     * calculated one and carries the time it was typed.
+     * Stores a balance the user typed for one account. It wins over a message balance and carries
+     * the time it was typed.
      */
-    fun setManualBalance(amount: Double) {
-        balanceStore.setManualBalance(amount)
+    fun setManualBalance(accountId: String, amount: Double) {
+        accountStore.setManualBalance(accountId, amount)
         publishBalance()
     }
 
-    /** Removes the typed balance, falling back to the last message balance and then to the estimate. */
-    fun clearManualBalance() {
-        balanceStore.clearManualBalance()
+    /** Removes a typed balance, falling back to the last message balance and then to the estimate. */
+    fun clearManualBalance(accountId: String) {
+        accountStore.clearManualBalance(accountId)
+        publishBalance()
+    }
+
+    /**
+     * Adds an account by hand, with an optional balance. Returns the new account's id, or null
+     * when the guard on the number of accounts refused it.
+     */
+    fun addAccount(label: String, lastFour: String?, balance: Double?): String? {
+        val account = accountStore.addAccount(label, lastFour, balance)
+        if (account == null) {
+            _uiState.update {
+                it.copy(
+                    statusNotification = "You can track up to ${AccountStore.MAX_ACCOUNTS} accounts."
+                )
+            }
+            return null
+        }
+        publishBalance()
+        return account.id
+    }
+
+    /**
+     * Ties a sender to an account. Its waiting balance moves into that account and later messages
+     * from the same sender map there automatically.
+     */
+    fun assignSender(sender: String, accountId: String) {
+        accountStore.assignSender(sender, accountId)
         publishBalance()
     }
 
     private fun publishBalance() {
-        val balance = resolveBalance(_uiState.value.allExpenses)
+        val accountsView = resolveAccounts(_uiState.value.allExpenses)
         _uiState.update {
             it.copy(
-                balanceAmount = balance.amount,
-                balanceAsOfMillis = balance.asOfMillis,
-                balanceSource = balance.source
+                balanceAmount = accountsView.total,
+                balanceAsOfMillis = accountsView.totalAsOfMillis,
+                balanceSource = accountsView.totalSource,
+                accounts = accountsView.rows,
+                pendingBalances = accountStore.pending()
             )
         }
     }
 
-    private fun resolveBalance(expenses: List<Expense>): BalanceResolver.Balance =
-        BalanceResolver.resolve(
-            manualAmount = balanceStore.manualAmount(),
-            manualAtMillis = balanceStore.manualAtMillis(),
-            statedAmount = balanceStore.statedAmount(),
-            statedAtMillis = balanceStore.statedAtMillis(),
-            startingBalance = balanceStore.startingBalance(),
-            expenses = expenses
-        )
+    private fun resolveAccounts(expenses: List<Expense>): AccountsResolver.View =
+        AccountsResolver.resolve(accounts = accountStore.accounts(), expenses = expenses)
 
     fun refreshBackupSummaries() {
         val latest = backupManager.getLatestBackupSummary()
@@ -534,7 +561,14 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(lastParsedSms = parsed) }
 
         // A pasted message carries a balance just as a received one does.
-        if (balanceStore.recordFromMessage(smsBody, System.currentTimeMillis())) {
+        if (
+            accountStore.recordMessage(
+                sender = sender,
+                lastFour = parsed.accountMask,
+                body = smsBody,
+                atMillis = System.currentTimeMillis()
+            )
+        ) {
             publishBalance()
         }
 
