@@ -1,0 +1,93 @@
+name: Temp merchant categories
+
+on:
+  push:
+    branches: [ci/categories]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Write the category work, then run the unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the ci branch
+        uses: actions/checkout@v4
+        with:
+          ref: ci/categories
+          fetch-depth: 0
+
+      - name: Write the changed files onto the feature branch
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ci
+          cp ci/payload-*.json /tmp/ci/
+          git config user.name "Expense Tracker CI"
+          git config user.email "actions@users.noreply.github.com"
+          git checkout -B feat/merchant-categories origin/main
+          python3 <<'PYCODE'
+          import base64, glob, gzip, json, os
+          written = 0
+          for path in sorted(glob.glob('/tmp/ci/payload-*.json')):
+              data = json.load(open(path))
+              for target, blob in data.get('files', {}).items():
+                  parent = os.path.dirname(target)
+                  if parent:
+                      os.makedirs(parent, exist_ok=True)
+                  with open(target, 'wb') as handle:
+                      handle.write(gzip.decompress(base64.b64decode(blob)))
+                  written += 1
+          print('wrote', written, 'files')
+          PYCODE
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+          else
+            git diff --cached --stat
+            git commit -m "feat(sms): learn your category corrections and read Indian merchant names"
+            git push origin feat/merchant-categories --force
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Run unit tests
+        run: |
+          set +e
+          ./gradlew testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee /tmp/build.log
+          status=${PIPESTATUS[0]}
+          {
+            echo "### Build outcome: exit $status"
+            echo '```'
+            grep -E '^e: |^w: .*error|FAILED|Execution failed|Caused by' /tmp/build.log | head -80
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - name: Summarise the results
+        if: always()
+        run: |
+          python3 <<'PYCODE'
+          import glob
+          import xml.etree.ElementTree as ET
+          total = 0
+          bad = 0
+          for path in sorted(glob.glob('app/build/test-results/testDebugUnitTest/*.xml')):
+              root = ET.parse(path).getroot()
+              tests = int(root.get('tests') or 0)
+              failures = int(root.get('failures') or 0)
+              errors = int(root.get('errors') or 0)
+              total += tests
+              bad += failures + errors
+              print(root.get('name'), 'tests', tests, 'failures', failures, 'errors', errors)
+              for case in root.iter('testcase'):
+                  for problem in list(case.findall('failure')) + list(case.findall('error')):
+                      print('FAILED', case.get('classname'), case.get('name'), (problem.get('message') or '')[:500])
+          print('TOTAL', total, 'FAILURES', bad)
+          PYCODE
