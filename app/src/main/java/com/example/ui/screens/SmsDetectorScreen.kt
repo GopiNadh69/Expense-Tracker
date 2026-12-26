@@ -43,6 +43,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.ml.BankSmsParser
+import com.example.ml.CategorySource
 import com.example.ml.displayConfidence
 import com.example.ml.ParsedBankMessage
 import com.example.model.ExpenseCategory
@@ -350,8 +351,18 @@ fun SmsDetectorScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    // Where the category came from. A number is only shown for a
+                                    // category the model itself chose.
                                     Text(
-                                        text = "Naive Bayes Confidence: ${(displayConfidence(parsed.confidence) * 100).toInt()}%",
+                                        text = when (parsed.categorySource) {
+                                            CategorySource.YOUR_CORRECTION ->
+                                                "From the category you set for this merchant"
+                                            CategorySource.MERCHANT_WORDS ->
+                                                "From the merchant name in the message"
+                                            CategorySource.MODEL ->
+                                                "Naive Bayes Confidence: " +
+                                                    "${(displayConfidence(parsed.confidence) * 100).toInt()}%"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -543,7 +554,9 @@ fun SmsDetectorScreen(
                                 color = MaterialTheme.colorScheme.primaryContainer
                             ) {
                                 Text(
-                                    text = log.predictedCategory,
+                                    // A message that was dropped before it was read has no
+                                    // category, and says so rather than claiming Miscellaneous.
+                                    text = log.predictedCategory.ifBlank { "Not classified" },
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )

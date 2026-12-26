@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -19,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ml.displayConfidence
 import com.example.model.Expense
 import com.example.model.ExpenseCategory
 import java.util.Locale
@@ -28,6 +30,8 @@ fun ExpenseCard(
     expense: Expense,
     onClick: () -> Unit,
     onDelete: () -> Unit,
+    // True when the category on this row is one the user chose for its merchant himself.
+    categoryFromYourRule: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val category = ExpenseCategory.fromString(expense.category)
@@ -80,8 +84,36 @@ fun ExpenseCard(
 
                     Spacer(modifier = Modifier.width(6.dp))
 
-                    when (expense.source) {
-                        "SMS_AUTO" -> {
+                    when {
+                        // His own correction, said plainly: the model's confidence would be a
+                        // number for an answer that is not the one on the row.
+                        categoryFromYourRule -> {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                modifier = Modifier.padding(start = 4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(10.dp),
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Text(
+                                        text = "YOU SET",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                }
+                            }
+                        }
+                        expense.source == "SMS_AUTO" -> {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -99,7 +131,7 @@ fun ExpenseCard(
                                     )
                                     Spacer(modifier = Modifier.width(2.dp))
                                     Text(
-                                        text = "NB ${(expense.confidence * 100).toInt()}%",
+                                        text = "NB ${(displayConfidence(expense.confidence) * 100).toInt()}%",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -107,7 +139,7 @@ fun ExpenseCard(
                                 }
                             }
                         }
-                        "OCR_RECEIPT" -> {
+                        expense.source == "OCR_RECEIPT" -> {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer,

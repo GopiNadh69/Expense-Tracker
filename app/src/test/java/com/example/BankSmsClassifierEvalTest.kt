@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
 import com.example.model.ExpenseCategory
 import org.junit.Assert.assertEquals
@@ -91,6 +92,46 @@ class BankSmsClassifierEvalTest {
         assertTrue("Accuracy should stay at or above 0.80, was $accuracy", accuracy >= 0.80)
         assertTrue("Macro recall should stay at or above 0.75, was $macroRecall", macroRecall >= 0.75)
         assertTrue("Every category should keep a recall of at least 0.40, worst was $worstRecall", worstRecall >= 0.40)
+    }
+
+    /**
+     * The same messages through the parser, which is what the phone actually runs: the model's
+     * answer, a word that names the shop, and the user's own corrections.
+     *
+     * The word list was built with these messages in front of it, so this is a floor that catches a
+     * regression rather than an estimate of accuracy on messages nobody has seen. On the same 60
+     * messages the model alone gets 52 right and sends 11 to Miscellaneous; with the words, 60 are
+     * right and only the six that really are Miscellaneous land there.
+     */
+    @Test
+    fun theParserPlacesMoreOfTheseCorrectlyThanTheModelAlone() {
+        val samples = loadSamples()
+        val parser = BankSmsParser(NaiveBayesClassifier())
+
+        var correct = 0
+        var miscellaneous = 0
+        val misses = StringBuilder()
+        for (sample in samples) {
+            val parsed = parser.parse(sample.sms)
+            if (parsed.predictedCategory == sample.expected) {
+                correct++
+            } else {
+                misses.appendLine(
+                    "  expected ${sample.expected.displayName}, " +
+                        "got ${parsed.predictedCategory.displayName}: ${sample.sms}"
+                )
+            }
+            if (parsed.predictedCategory == ExpenseCategory.MISCELLANEOUS) miscellaneous++
+        }
+
+        val accuracy = correct.toDouble() / samples.size
+        println(
+            "Parser over the same ${samples.size} messages: $correct correct " +
+                "(${String.format(Locale.ROOT, "%.3f", accuracy)}), $miscellaneous Miscellaneous\n$misses"
+        )
+
+        assertTrue("The parser should place at least 90% of these correctly, was $accuracy", accuracy >= 0.90)
+        assertTrue("Miscellaneous should stay rare, was $miscellaneous of ${samples.size}", miscellaneous <= 8)
     }
 
     private fun loadSamples(): List<Sample> {
