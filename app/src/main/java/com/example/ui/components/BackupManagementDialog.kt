@@ -207,6 +207,9 @@ fun BackupRestoreDialog(
     onExportCsvToUri: (android.net.Uri) -> Unit,
     onImportFromUri: (android.net.Uri) -> Unit,
     onShareBackupFile: () -> Unit,
+    onBackUpToDrive: () -> Unit,
+    onRestoreFromDrive: () -> Unit,
+    driveMessage: String? = null,
     onDismiss: () -> Unit
 ) {
     val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -375,6 +378,62 @@ fun BackupRestoreDialog(
                         Icon(imageVector = Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Import Backup File (.json) from Phone / Drive")
+                    }
+
+                    // The copy in the app's own Drive folder: one file, replaced on every backup,
+                    // so signing in on another phone brings the whole app back.
+                    Text(
+                        text = "In your Google account",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                    Text(
+                        text = "Kept in this app's own Drive folder, which nothing else can see. " +
+                            "Signing in on another phone with the same Google account brings the " +
+                            "ledger, the accounts and their balances, and the budgets back.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onBackUpToDrive,
+                            enabled = !isProcessing && currentRecordCount > 0,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("drive_backup_button")
+                        ) {
+                            Icon(imageVector = Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Back up to Drive", maxLines = 1)
+                        }
+
+                        OutlinedButton(
+                            onClick = onRestoreFromDrive,
+                            enabled = !isProcessing,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("drive_restore_button")
+                        ) {
+                            Icon(imageVector = Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Restore from Drive", maxLines = 1)
+                        }
+                    }
+
+                    driveMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("drive_backup_message")
+                        )
                     }
                 }
             }

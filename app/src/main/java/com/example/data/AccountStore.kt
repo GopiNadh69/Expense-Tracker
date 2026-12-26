@@ -346,6 +346,62 @@ class AccountStore(context: Context) {
             accounts.firstOrNull { it.id == id }
         }
 
+    // ---- a copy of the whole thing, for a backup -------------------------------------------
+
+    /** Everything this store holds, so a backup can carry it to another phone. */
+    fun backup(): AccountsBackup {
+        val state = read()
+        return AccountsBackup(
+            accounts = state.accounts,
+            senders = state.senders,
+            seenSenders = state.seenSenders,
+            pending = state.pending,
+            askedForStarting = state.askedForStarting
+        )
+    }
+
+    /**
+     * Puts a backup's accounts back without touching anything this phone already knows. An account
+     * it already has - by id, by its last four, or by its name - is left exactly as it is, because
+     * the figure on this phone is the more recent one. Returns how many accounts were added.
+     */
+    fun restore(backup: AccountsBackup): Int {
+        val state = read()
+        val accounts = state.accounts.toMutableList()
+        var added = 0
+
+        for (account in backup.accounts) {
+            if (accounts.size >= MAX_ACCOUNTS) break
+            val known = accounts.any { existing ->
+                existing.id == account.id ||
+                    (account.lastFour != null && existing.lastFour == account.lastFour) ||
+                    (account.label.isNotBlank() && existing.label.equals(account.label, ignoreCase = true))
+            }
+            if (known) continue
+            accounts.add(account)
+            added += 1
+        }
+
+        val senders = backup.senders + state.senders
+        val seenSenders = (backup.seenSenders.keys + state.seenSenders.keys).associateWith { sender ->
+            backup.seenSenders[sender].orEmpty() + state.seenSenders[sender].orEmpty()
+        }
+        val pending = (state.pending + backup.pending)
+            .distinctBy { it.sender to it.atMillis }
+            .takeLast(MAX_PENDING)
+
+        write(
+            state.copy(
+                accounts = accounts,
+                senders = senders,
+                seenSenders = seenSenders,
+                pending = pending,
+                askedForStarting = state.askedForStarting || backup.askedForStarting
+            )
+        )
+        return added
+    }
+
     // ---- storage ---------------------------------------------------------------------------
 
     private data class State(
