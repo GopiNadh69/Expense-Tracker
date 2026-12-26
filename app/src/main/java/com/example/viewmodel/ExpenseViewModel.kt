@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,6 +13,8 @@ import com.example.data.BudgetStore
 import com.example.data.ExpenseRepository
 import com.example.data.LedgerTotals
 import com.example.data.LocalBackupManager
+import com.example.data.AppBackup
+import com.example.data.DriveBackupClient
 import com.example.data.MessageRouting
 import com.example.data.PendingBalance
 import com.example.data.SmsRouting
@@ -25,12 +28,14 @@ import com.example.model.ExpenseCategory
 import com.example.model.SmsMessageLog
 import com.example.model.Timeframe
 import com.example.model.PieSliceData
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -65,8 +70,13 @@ data class ExpenseUiState(
     val latestBackup: BackupFileSummary? = null,
     val allBackups: List<BackupFileSummary> = emptyList(),
     val statusNotification: String? = null,
-    val isBackingUpOrRestoring: Boolean = false
+    val isBackingUpOrRestoring: Boolean = false,
+    // What the Drive backup last did, in words the screen can show next to its buttons.
+    val driveMessage: String? = null
 )
+
+/** Which Drive action a permission round trip should come back to. */
+enum class DriveAction { BACKUP, RESTORE }
 
 class ExpenseViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -77,6 +87,10 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     val backupManager = LocalBackupManager(application.applicationContext)
     private val budgetStore = BudgetStore(application.applicationContext)
     private val accountStore = AccountStore(application.applicationContext)
+    private val driveBackup = DriveBackupClient(application.applicationContext)
+
+    // The action to finish once Google has been shown the permission screen, if any.
+    private var pendingDriveAction: DriveAction? = null
 
     private val _uiState = MutableStateFlow(ExpenseUiState())
     val uiState: StateFlow<ExpenseUiState> = _uiState.asStateFlow()
@@ -326,6 +340,158 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
 
     private fun resolveAccounts(expenses: List<Expense>): AccountsResolver.View =
         AccountsResolver.resolve(accounts = accountStore.accounts(), expenses = expenses)
+
+    // ---- the copy in Drive --------------------------------------------------------------------
+
+    /**
+     * Writes everything that matters to the app's own folder in Drive: the ledger, the accounts
+     * with their balances, the sender memory, the waiting messages and the budgets. Backing up
+     * again replaces that one file rather than adding another.
+     */
+    fun backUpToDrive(onNeedsPermission: (Intent) -> Unit) {
+        runDrive(DriveAction.BACKUP, onNeedsPermission)
+    }
+
+    /**
+     * Brings that copy back. On a phone with nothing on it this puts the app back the way it was;
+     * on a phone that already has data it adds only what is missing and says what it did.
+     */
+    fun restoreFromDrive(onNeedsPermission: (Intent) -> Unit) {
+        runDrive(DriveAction.RESTORE, onNeedsPermission)
+    }
+
+    /**
+     * Called when the Google permission screen closes. The action that was waiting runs again; if
+     * permission was refused, the screen says so rather than leaving the button looking dead.
+     */
+    fun onDrivePermissionReturned() {
+        val action = pendingDriveAction ?: return
+        runDrive(action) {
+            _uiState.update {
+                it.copy(driveMessage = "Drive permission was not given, so nothing was backed up or restored.")
+            }
+        }
+    }
+
+    private fun runDrive(action: DriveAction, onNeedsPermission: (Intent) -> Unit) {
+        if (_uiState.value.isBackingUpOrRestoring) return
+        pendingDriveAction = action
+        _uiState.update { it.copy(isBackingUpOrRestoring = true, driveMessage = null) }
+
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                when (action) {
+                    DriveAction.BACKUP -> {
+                        val contents = AppBackup.Contents(
+                            expenses = _uiState.value.allExpenses,
+                            accounts = accountStore.backup(),
+                            budgets = budgetStore.getAll().mapKeys { entry -> entry.key.name }
+                        )
+                        driveBackup.backUp(AppBackup.encode(contents))
+                    }
+                    DriveAction.RESTORE -> when (val downloaded = driveBackup.download()) {
+                        is DriveBackupClient.Result.Success -> applyBackup(downloaded.value)
+                        is DriveBackupClient.Result.NeedsPermission ->
+                            DriveBackupClient.Result.NeedsPermission(downloaded.intent)
+                        is DriveBackupClient.Result.Refused ->
+                            DriveBackupClient.Result.Refused(downloaded.message)
+                        DriveBackupClient.Result.NotSignedIn -> DriveBackupClient.Result.NotSignedIn
+                        DriveBackupClient.Result.NoNetwork -> DriveBackupClient.Result.NoNetwork
+                        DriveBackupClient.Result.Empty -> DriveBackupClient.Result.Empty
+                    }
+                }
+            }
+
+            pendingDriveAction = null
+            when (outcome) {
+                is DriveBackupClient.Result.Success -> _uiState.update {
+                    it.copy(
+                        isBackingUpOrRestoring = false,
+                        driveMessage = if (action == DriveAction.BACKUP) {
+                            "Backed up to Drive."
+                        } else {
+                            outcome.value as? String ?: "Restored from Drive."
+                        }
+                    )
+                }
+                is DriveBackupClient.Result.NeedsPermission -> {
+                    _uiState.update {
+                        it.copy(
+                            isBackingUpOrRestoring = false,
+                            driveMessage = "Google needs your permission for Drive."
+                        )
+                    }
+                    onNeedsPermission(outcome.intent)
+                }
+                is DriveBackupClient.Result.Refused -> _uiState.update {
+                    it.copy(isBackingUpOrRestoring = false, driveMessage = "Drive: ${outcome.message}")
+                }
+                DriveBackupClient.Result.NotSignedIn -> _uiState.update {
+                    it.copy(
+                        isBackingUpOrRestoring = false,
+                        driveMessage = "Sign in with Google first, on the Account screen."
+                    )
+                }
+                DriveBackupClient.Result.NoNetwork -> _uiState.update {
+                    it.copy(
+                        isBackingUpOrRestoring = false,
+                        driveMessage = "No connection. Nothing changed on this phone or in Drive."
+                    )
+                }
+                DriveBackupClient.Result.Empty -> _uiState.update {
+                    it.copy(
+                        isBackingUpOrRestoring = false,
+                        driveMessage = "There is no backup in Drive yet. Back up from a phone first."
+                    )
+                }
+            }
+        }
+    }
+
+    /** Puts a downloaded backup in place and says, in one line, what it did. */
+    private suspend fun applyBackup(text: String): DriveBackupClient.Result<String> {
+        val contents = AppBackup.decode(text)
+            ?: return DriveBackupClient.Result.Refused("that file is not an Expense Tracker backup.")
+
+        val existing = _uiState.value.allExpenses
+        val incoming = AppBackup.newTransactions(contents.expenses, existing)
+        val written = repository.restoreExpenses(incoming).getOrElse { error ->
+            return DriveBackupClient.Result.Refused(
+                error.localizedMessage ?: "the ledger could not be written."
+            )
+        }
+        val accounts = accountStore.restore(contents.accounts)
+
+        var budgets = 0
+        val alreadySet = budgetStore.getAll()
+        contents.budgets.forEach { (name, amount) ->
+            val category = ExpenseCategory.fromString(name)
+            if (!alreadySet.containsKey(category)) {
+                budgetStore.setBudget(category, amount)
+                budgets += 1
+            }
+        }
+
+        publishBalance()
+        _uiState.update { it.copy(budgets = budgetStore.getAll()) }
+        refreshBackupSummaries()
+
+        val said = buildString {
+            append("Restored $written new transaction")
+            if (written != 1) append("s")
+            append(" and $accounts new account")
+            if (accounts != 1) append("s")
+            if (budgets > 0) {
+                append(", and $budgets budget")
+                if (budgets != 1) append("s")
+            }
+            if (written == 0 && accounts == 0 && budgets == 0) {
+                append(". Everything in Drive was already here, so nothing was added")
+            }
+            append(".")
+        }
+        return DriveBackupClient.Result.Success(said)
+    }
 
     fun refreshBackupSummaries() {
         val latest = backupManager.getLatestBackupSummary()

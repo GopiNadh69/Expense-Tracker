@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -95,6 +97,10 @@ fun MainAppScaffold() {
     var isAddEditSheetOpen by remember { mutableStateOf(false) }
     var isClearAllDialogOpen by remember { mutableStateOf(false) }
     var isBackupRestoreDialogOpen by remember { mutableStateOf(false) }
+    // Google's own permission screen, shown the first time Drive is used, then the action resumes.
+    val driveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { viewModel.onDrivePermissionReturned() }
     var isBalanceDialogOpen by remember { mutableStateOf(false) }
     var isAccountsSheetOpen by remember { mutableStateOf(false) }
     var isMessagesSheetOpen by remember { mutableStateOf(false) }
@@ -379,6 +385,13 @@ fun MainAppScaffold() {
                             )
                         }
                     },
+                    onBackUpToDrive = {
+                        viewModel.backUpToDrive { intent -> driveConsentLauncher.launch(intent) }
+                    },
+                    onRestoreFromDrive = {
+                        viewModel.restoreFromDrive { intent -> driveConsentLauncher.launch(intent) }
+                    },
+                    driveMessage = state.driveMessage,
                     onDismiss = { isBackupRestoreDialogOpen = false }
                 )
             }
