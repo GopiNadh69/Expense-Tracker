@@ -1,5 +1,6 @@
 package com.example.ml
 
+import com.example.data.MerchantCategoryMemory
 import com.example.model.ExpenseCategory
 import java.util.regex.Pattern
 import kotlin.math.abs
@@ -10,6 +11,10 @@ data class ParsedBankMessage(
     val type: String, // "EXPENSE" or "INCOME"
     val accountMask: String?,
     val predictedCategory: ExpenseCategory,
+    // Where the category came from: the model, a word that named the shop, or a correction the
+    // user made for this merchant before. The screens say it, so a confident number is never
+    // shown for a category the model did not choose.
+    val categorySource: CategorySource = CategorySource.MODEL,
     val confidence: Double,
     val explanation: ClassificationExplanation,
     val rawSms: String
@@ -21,7 +26,12 @@ data class BankSmsTemplate(
     val expectedCategory: String
 )
 
-class BankSmsParser(private val classifier: NaiveBayesClassifier) {
+class BankSmsParser(
+    private val classifier: NaiveBayesClassifier,
+    // The merchants the user has already put in a category. Null in the tests that only exercise
+    // the wording, which is every test that does not pass one.
+    private val merchantMemory: MerchantCategoryMemory? = null
+) {
 
     // Regex for amounts: ₹450.00, Rs. 450, INR 1,299.00, $45.00, EUR 50. The digit group accepts
     // any comma placement so Indian lakh grouping (Rs.1,23,456.78) is read as one number.
@@ -122,13 +132,16 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
         val txType = resolveDirection(cleanText, amountAt)
         val isIncome = txType == "INCOME"
 
-        // 5. Run Naive Bayes classification
+        // 5. Run Naive Bayes classification, then let a word that names the shop - or a merchant
+        // the user has already corrected - overrule it. The model reads whole words, so it cannot
+        // see "bakery" inside a UPI handle like "examplebakery@upi"; see CategoryVocabulary.
         val explanation = classifier.classify(cleanText)
-        val finalCategory = if (isIncome && explanation.predictedCategory != ExpenseCategory.INCOME) {
-            ExpenseCategory.INCOME
-        } else {
-            explanation.predictedCategory
-        }
+        val answer = MerchantCategorizer.decide(cleanText, extractedMerchant, explanation, merchantMemory)
+
+        // Money that arrived is income whatever the wording was about: a refund from a restaurant
+        // is not a meal. The direction step above is the only thing that decides this.
+        val overruledByDirection = isIncome && answer.category != ExpenseCategory.INCOME
+        val finalCategory = if (overruledByDirection) ExpenseCategory.INCOME else answer.category
 
         return ParsedBankMessage(
             amount = extractedAmount,
@@ -136,6 +149,7 @@ class BankSmsParser(private val classifier: NaiveBayesClassifier) {
             type = txType,
             accountMask = accountMask,
             predictedCategory = finalCategory,
+            categorySource = if (overruledByDirection) CategorySource.MODEL else answer.source,
             confidence = explanation.confidence,
             explanation = explanation,
             rawSms = cleanText

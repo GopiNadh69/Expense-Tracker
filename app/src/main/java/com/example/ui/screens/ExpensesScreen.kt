@@ -258,7 +258,8 @@ fun ExpensesScreen(
                         ExpenseCard(
                             expense = expense,
                             onClick = { onExpenseClicked(expense) },
-                            onDelete = { onDeleteExpense(expense.id) }
+                            onDelete = { onDeleteExpense(expense.id) },
+                            categoryFromYourRule = state.categoryCameFromYourRule(expense)
                         )
                     }
                 }

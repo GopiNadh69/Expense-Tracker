@@ -15,6 +15,7 @@ import com.example.data.LedgerTotals
 import com.example.data.LocalBackupManager
 import com.example.data.AppBackup
 import com.example.data.DriveBackupClient
+import com.example.data.MerchantCategoryMemory
 import com.example.data.MessageRouting
 import com.example.data.PendingBalance
 import com.example.data.SmsRouting
@@ -72,8 +73,20 @@ data class ExpenseUiState(
     val statusNotification: String? = null,
     val isBackingUpOrRestoring: Boolean = false,
     // What the Drive backup last did, in words the screen can show next to its buttons.
-    val driveMessage: String? = null
-)
+    val driveMessage: String? = null,
+    // The merchants the user has put in a category himself, keyed the way MerchantCategoryMemory
+    // keys them. A row whose merchant is here carries its category because of his own correction.
+    val merchantRules: Map<String, ExpenseCategory> = emptyMap()
+) {
+    /**
+     * Whether this row's category is one the user chose for its merchant, rather than the model's
+     * answer. The card says so instead of printing a confidence that belongs to a different answer.
+     */
+    fun categoryCameFromYourRule(expense: Expense): Boolean {
+        val key = MerchantCategoryMemory.keyOf(expense.merchant) ?: return false
+        return merchantRules[key] == ExpenseCategory.fromString(expense.category)
+    }
+}
 
 /** Which Drive action a permission round trip should come back to. */
 enum class DriveAction { BACKUP, RESTORE }
@@ -81,7 +94,8 @@ enum class DriveAction { BACKUP, RESTORE }
 class ExpenseViewModel(application: Application) : AndroidViewModel(application) {
 
     val classifier = NaiveBayesClassifier.getInstance(application)
-    val smsParser = BankSmsParser(classifier)
+    val merchantMemory = MerchantCategoryMemory.getInstance(application)
+    val smsParser = BankSmsParser(classifier, merchantMemory)
     val receiptOcrParser = ReceiptOcrParser(classifier)
     private val repository = ExpenseRepository(application.applicationContext)
     val backupManager = LocalBackupManager(application.applicationContext)
@@ -107,6 +121,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 budgets = budgetStore.getAll(),
+                merchantRules = merchantMemory.all(),
                 shouldAskStartingBalance = !accountStore.hasAskedForStartingBalance() &&
                     accountStore.accounts().isEmpty()
             )
@@ -231,10 +246,38 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun updateExpense(expense: Expense) {
+    /**
+     * Writes a row the user edited. When he changes the category, the merchant is remembered with
+     * the new one, so the next message from that shop arrives in the right place without him
+     * having to correct it again. Passing the row as it was before the edit is what makes the
+     * change visible; a caller that does not pass it saves the edit without learning from it.
+     */
+    fun updateExpense(expense: Expense, previous: Expense? = null) {
         viewModelScope.launch {
             repository.updateExpense(expense)
+            val categoryChanged = previous != null && previous.category != expense.category
+            if (categoryChanged &&
+                merchantMemory.remember(expense.merchant, ExpenseCategory.fromString(expense.category))
+            ) {
+                publishMerchantRules()
+            }
         }
+    }
+
+    /** Drops the user's category for a merchant, so the model answers for it again. */
+    fun forgetMerchantRule(merchant: String) {
+        if (!merchantMemory.forget(merchant)) return
+        publishMerchantRules()
+        _uiState.update {
+            it.copy(
+                statusNotification =
+                    "Forgotten. Messages from this merchant go back to the automatic category."
+            )
+        }
+    }
+
+    private fun publishMerchantRules() {
+        _uiState.update { it.copy(merchantRules = merchantMemory.all()) }
     }
 
     fun deleteExpense(expenseId: String) {
@@ -814,11 +857,20 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
      */
     fun updateSmsEntry(log: SmsMessageLog, amount: Double, category: ExpenseCategory, type: String) {
         viewModelScope.launch {
-            repository.updateSmsEntry(log, amount, category, type).onFailure { error ->
-                _uiState.update {
-                    it.copy(errorMessage = error.message ?: "Could not change that entry.")
+            repository.updateSmsEntry(log, amount, category, type)
+                .onSuccess {
+                    // A category changed here is a correction too: the merchant is remembered with
+                    // it, so the next message from the same shop lands in the same place.
+                    val changed = ExpenseCategory.fromString(log.predictedCategory) != category
+                    if (changed && merchantMemory.remember(log.parsedMerchant, category)) {
+                        publishMerchantRules()
+                    }
                 }
-            }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(errorMessage = error.message ?: "Could not change that entry.")
+                    }
+                }
         }
     }
 

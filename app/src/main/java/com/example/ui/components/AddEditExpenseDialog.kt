@@ -20,7 +20,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.MerchantCategoryMemory
+import com.example.ml.CategorySource
+import com.example.ml.MerchantCategorizer
 import com.example.ml.NaiveBayesClassifier
+import com.example.ml.displayConfidence
 import com.example.model.Expense
 import com.example.model.ExpenseCategory
 
@@ -29,6 +33,9 @@ import com.example.model.ExpenseCategory
 fun AddEditExpenseSheet(
     initialExpense: Expense? = null,
     classifier: NaiveBayesClassifier,
+    // The merchants the user has put in a category himself, and the way to drop one again.
+    merchantRules: Map<String, ExpenseCategory> = emptyMap(),
+    onForgetMerchant: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (Expense) -> Unit
 ) {
@@ -39,14 +46,25 @@ fun AddEditExpenseSheet(
     var paymentMethod by remember { mutableStateOf(initialExpense?.paymentMethod ?: "Credit Card") }
     var notesText by remember { mutableStateOf(initialExpense?.notes ?: "") }
 
-    var aiSuggestion by remember { mutableStateOf<Pair<ExpenseCategory, Double>?>(null) }
+    var suggestion by remember { mutableStateOf<MerchantCategorizer.Answer?>(null) }
+    var suggestionConfidence by remember { mutableStateOf(1.0) }
 
-    // When merchant changes, run Naive Bayes classification live!
+    // The category the user has already chosen for the merchant being typed, if any.
+    val rememberedCategory = MerchantCategoryMemory.keyOf(merchantText)?.let { merchantRules[it] }
+
+    // As the merchant is typed, the same steps the SMS path uses pick a category: his own
+    // correction for this shop first, then a word that names what was bought, then the model.
     LaunchedEffect(merchantText) {
         if (merchantText.isNotBlank() && initialExpense == null) {
-            val res = classifier.classify(merchantText)
-            aiSuggestion = res.predictedCategory to res.confidence
-            selectedCategory = res.predictedCategory
+            val explanation = classifier.classify(merchantText)
+            val answer = MerchantCategorizer.decide(merchantText, merchantText, explanation, null)
+            val chosen = rememberedCategory ?: answer.category
+            suggestion = MerchantCategorizer.Answer(
+                chosen,
+                if (rememberedCategory != null) CategorySource.YOUR_CORRECTION else answer.source
+            )
+            suggestionConfidence = explanation.confidence
+            selectedCategory = chosen
         }
     }
 
@@ -143,9 +161,9 @@ fun AddEditExpenseSheet(
                 shape = RoundedCornerShape(12.dp)
             )
 
-            // Naive Bayes Suggestion Hint
-            val suggestion = aiSuggestion
-            if (suggestion != null && merchantText.isNotBlank()) {
+            // Where the suggested category came from, in words rather than a bare number.
+            val shownSuggestion = suggestion
+            if (shownSuggestion != null && merchantText.isNotBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
@@ -163,10 +181,38 @@ fun AddEditExpenseSheet(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Naive Bayes classified as ${suggestion.first.displayName} (${(suggestion.second * 100).toInt()}% conf)",
+                        text = when (shownSuggestion.source) {
+                            CategorySource.YOUR_CORRECTION ->
+                                "You put this merchant in ${shownSuggestion.category.displayName} before"
+                            CategorySource.MERCHANT_WORDS ->
+                                "Classified as ${shownSuggestion.category.displayName} from the merchant name"
+                            CategorySource.MODEL ->
+                                "Naive Bayes classified as ${shownSuggestion.category.displayName} " +
+                                    "(${(displayConfidence(suggestionConfidence) * 100).toInt()}% conf)"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
+                }
+            }
+
+            // The rule behind the category, and the way to take it back.
+            if (rememberedCategory != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Messages from this merchant use " +
+                            "${rememberedCategory.displayName} because you set it.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { onForgetMerchant(merchantText) }) {
+                        Text("Forget")
+                    }
                 }
             }
 
@@ -256,7 +302,9 @@ fun AddEditExpenseSheet(
                         paymentMethod = paymentMethod,
                         notes = notesText.trim(),
                         source = initialExpense?.source ?: "MANUAL",
-                        confidence = if (aiSuggestion != null) aiSuggestion!!.second else 1.0
+                        // An edit keeps the confidence the row already had; a new row carries the
+                        // confidence of the suggestion that filled its category in.
+                        confidence = initialExpense?.confidence ?: suggestionConfidence
                     )
                     // Feedback to Naive Bayes model for online personalization!
                     classifier.train(merchantText, selectedCategory)
