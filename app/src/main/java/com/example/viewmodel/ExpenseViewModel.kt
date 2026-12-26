@@ -405,12 +405,18 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
             pendingDriveAction = null
             when (outcome) {
                 is DriveBackupClient.Result.Success -> _uiState.update {
+                    val place = if (outcome.appFolder) {
+                        "the app's own Drive folder"
+                    } else {
+                        "your Drive, as ${DriveBackupClient.FILE_NAME}, because Google would not " +
+                            "allow the app a folder of its own"
+                    }
                     it.copy(
                         isBackingUpOrRestoring = false,
                         driveMessage = if (action == DriveAction.BACKUP) {
-                            "Backed up to Drive."
+                            "Backed up to Drive, in $place."
                         } else {
-                            outcome.value as? String ?: "Restored from Drive."
+                            (outcome.value as? String ?: "Restored from Drive.") + " It came from $place."
                         }
                     )
                 }
