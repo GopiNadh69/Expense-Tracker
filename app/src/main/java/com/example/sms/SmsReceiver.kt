@@ -7,11 +7,11 @@ import android.provider.Telephony
 import android.util.Log
 import com.example.data.AccountStore
 import com.example.data.ExpenseRepository
+import com.example.data.MerchantCategoryMemory
 import com.example.data.SmsRouting
 import com.example.ml.BankSmsParser
 import com.example.ml.NaiveBayesClassifier
 import com.example.ml.ParsedBankMessage
-import com.example.model.ExpenseCategory
 import com.example.model.SmsMessageLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,7 +79,12 @@ class SmsReceiver : BroadcastReceiver() {
             return
         }
 
-        val parsed = BankSmsParser(NaiveBayesClassifier.getInstance(context)).parse(body)
+        // The classifier reads the wording; the merchant memory carries the corrections the user
+        // has already made, so a shop he has put in a category is not asked about twice.
+        val parsed = BankSmsParser(
+            NaiveBayesClassifier.getInstance(context),
+            MerchantCategoryMemory.getInstance(context)
+        ).parse(body)
 
         // The allowlist is the fast path, not the only way in. A bank missing from it used to lose
         // its messages silently - APGB and a UPI debit worded "Sent" both went that way - so a
@@ -168,8 +173,9 @@ class SmsReceiver : BroadcastReceiver() {
                 body = body,
                 parsedAmount = parsed?.amount,
                 parsedMerchant = parsed?.merchant,
-                predictedCategory = parsed?.predictedCategory?.displayName
-                    ?: ExpenseCategory.MISCELLANEOUS.displayName,
+                // A message that was never read has no category. It used to be written down as
+                // Miscellaneous, which put a category on a message the model never saw.
+                predictedCategory = parsed?.predictedCategory?.displayName ?: "",
                 confidence = parsed?.confidence ?: 0.0,
                 parsedType = parsed?.type ?: "EXPENSE",
                 isProcessed = written,

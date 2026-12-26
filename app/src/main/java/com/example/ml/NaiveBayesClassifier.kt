@@ -258,7 +258,13 @@ class NaiveBayesClassifier(private val stateFile: File? = null) {
     }
 
     fun tokenize(text: String): List<String> {
+        // "Credit card" and "debit card" name a payment instrument, not a movement of money. The
+        // word "credit" in them was handing a card spend at a restaurant to Salary & Income, so
+        // the pair is dropped before the words are counted - the same two phrases the direction
+        // step in [BankSmsParser] ignores for the same reason.
         val clean = text.lowercase()
+            .replace("credit card", "  ")
+            .replace("debit card", "  ")
             .replace(Regex("[^a-z0-9\\s]"), " ")
         return clean.split(Regex("\\s+"))
             .filter { it.length >= 2 }

@@ -299,12 +299,15 @@ fun MainAppScaffold() {
                 AddEditExpenseSheet(
                     initialExpense = activeExpenseForEdit,
                     classifier = viewModel.classifier,
+                    merchantRules = state.merchantRules,
+                    onForgetMerchant = { merchant -> viewModel.forgetMerchantRule(merchant) },
                     onDismiss = { isAddEditSheetOpen = false },
                     onSave = { expense ->
                         if (activeExpenseForEdit == null) {
                             viewModel.addExpense(expense)
                         } else {
-                            viewModel.updateExpense(expense)
+                            // The row as it was, so a changed category can be learned from.
+                            viewModel.updateExpense(expense, previous = activeExpenseForEdit)
                         }
                         isAddEditSheetOpen = false
                     }
