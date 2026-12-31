@@ -26,6 +26,33 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      # The unit tests run before the APK is built, so a failing test stops the build and the
+      # release that would follow it. They used to run only when someone remembered to run them.
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Summarise the tests
+        if: always()
+        run: |
+          python3 - <<'PYCODE'
+          import glob
+          import xml.etree.ElementTree as ET
+          total = 0
+          bad = 0
+          for path in sorted(glob.glob('app/build/test-results/testDebugUnitTest/*.xml')):
+              root = ET.parse(path).getroot()
+              tests = int(root.get('tests') or 0)
+              failures = int(root.get('failures') or 0)
+              errors = int(root.get('errors') or 0)
+              total += tests
+              bad += failures + errors
+              print(root.get('name'), 'tests', tests, 'failures', failures, 'errors', errors)
+              for case in root.iter('testcase'):
+                  for problem in list(case.findall('failure')) + list(case.findall('error')):
+                      print('FAILED', case.get('classname'), case.get('name'), (problem.get('message') or '')[:500])
+          print('TOTAL', total, 'FAILURES', bad)
+          PYCODE
+
       # debug.keystore is committed at the repository root on purpose: every build then signs with
       # the same key, so a new APK installs over an older one and anything that depends on the
       # signing fingerprint (Google sign-in, for one) keeps working across builds. It is a
