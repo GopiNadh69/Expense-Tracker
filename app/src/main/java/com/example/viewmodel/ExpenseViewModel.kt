@@ -127,9 +127,6 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         observeData()
-        viewModelScope.launch {
-            repository.seedSampleExpensesIfFirstLaunch()
-        }
     }
 
     private fun observeData() {

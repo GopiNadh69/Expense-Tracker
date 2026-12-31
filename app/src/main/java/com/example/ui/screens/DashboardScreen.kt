@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -419,9 +420,17 @@ fun DashboardScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No transactions found for this period",
+                            // An empty ledger is the state a fresh install starts in, so it says
+                            // what will fill it rather than reading like a screen that failed.
+                            text = if (state.allExpenses.isEmpty()) {
+                                "Nothing recorded yet. A bank message appears here as it arrives, " +
+                                    "or add one with the + button."
+                            } else {
+                                "No transactions found for this period"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.outline
+                            color = MaterialTheme.colorScheme.outline,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }

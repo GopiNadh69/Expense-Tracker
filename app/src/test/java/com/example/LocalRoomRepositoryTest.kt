@@ -34,10 +34,10 @@ class LocalRoomRepositoryTest {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        val prefs = context.getSharedPreferences("test_prefs", Context.MODE_PRIVATE).apply {
+        context.getSharedPreferences("test_prefs", Context.MODE_PRIVATE).apply {
             edit().clear().commit()
         }
-        repository = ExpenseRepository(db.expenseDao(), db.smsLogDao(), prefs)
+        repository = ExpenseRepository(db.expenseDao(), db.smsLogDao())
         backupManager = LocalBackupManager(context)
     }
 
@@ -86,17 +86,13 @@ class LocalRoomRepositoryTest {
         assertEquals(2, afterRestore.size)
     }
 
+    /**
+     * A fresh install starts with an empty ledger. Seven example transactions used to be written
+     * into an empty database on first launch, and they counted as real spending in Spent, Income
+     * and the jar - only the balance estimate skipped them.
+     */
     @Test
-    fun seedSampleExpensesIfFirstLaunch_doesNotReseedAfterClear() = runTest {
-        repository.seedSampleExpensesIfFirstLaunch()
-        val seeded = repository.observeExpenses().first()
-        assertEquals(7, seeded.size)
-
-        repository.clearAllExpenses()
-        assertTrue(repository.observeExpenses().first().isEmpty())
-
-        // Calling seed again should NOT repopulate after first launch flag is set
-        repository.seedSampleExpensesIfFirstLaunch()
+    fun aFreshInstallStartsWithAnEmptyLedger() = runTest {
         assertTrue(repository.observeExpenses().first().isEmpty())
     }
 
