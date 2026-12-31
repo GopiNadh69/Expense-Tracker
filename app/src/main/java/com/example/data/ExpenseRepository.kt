@@ -1,7 +1,6 @@
 package com.example.data
 
 import android.content.Context
-import android.content.SharedPreferences
 import com.example.model.Expense
 import com.example.model.ExpenseCategory
 import com.example.model.SmsMessageLog
@@ -11,20 +10,13 @@ import java.util.UUID
 
 class ExpenseRepository(
     private val expenseDao: ExpenseDao,
-    private val smsLogDao: SmsLogDao,
-    private val prefs: SharedPreferences? = null
+    private val smsLogDao: SmsLogDao
 ) {
 
     constructor(context: Context) : this(
         expenseDao = AppDatabase.getInstance(context.applicationContext).expenseDao(),
-        smsLogDao = AppDatabase.getInstance(context.applicationContext).smsLogDao(),
-        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        smsLogDao = AppDatabase.getInstance(context.applicationContext).smsLogDao()
     )
-
-    companion object {
-        private const val PREFS_NAME = "expense_tracker_local_prefs"
-        private const val KEY_SEEDED_SAMPLES = "has_seeded_initial_samples"
-    }
 
     fun observeExpenses(): Flow<List<Expense>> = expenseDao.observeAllExpenses()
 
@@ -203,103 +195,5 @@ class ExpenseRepository(
         } catch (e: Exception) {
             Result.failure(e)
         }
-    }
-
-    suspend fun seedSampleExpensesIfFirstLaunch() {
-        try {
-            val alreadySeeded = prefs?.getBoolean(KEY_SEEDED_SAMPLES, false) ?: false
-            if (alreadySeeded) return
-
-            val count = expenseDao.getExpenseCount()
-            if (count == 0) {
-                val now = System.currentTimeMillis()
-                val samples = listOf(
-                    Expense(
-                        amount = 1850.00,
-                        category = ExpenseCategory.GROCERIES.displayName,
-                        merchant = "BigBasket Fresh Mart",
-                        type = "EXPENSE",
-                        paymentMethod = "UPI",
-                        source = AccountsResolver.SAMPLE_SOURCE,
-                        confidence = 0.98,
-                        notes = "Weekly fresh groceries & produce",
-                        dateMillis = now
-                    ),
-                    Expense(
-                        amount = 450.00,
-                        category = ExpenseCategory.FOOD_AND_DINING.displayName,
-                        merchant = "Swiggy Online Food",
-                        type = "EXPENSE",
-                        paymentMethod = "GPay / UPI",
-                        source = AccountsResolver.SAMPLE_SOURCE,
-                        rawText = "₹450.00 debited from HDFC Bank A/c **4102 on 24-OCT to SWIGGY",
-                        confidence = 0.96,
-                        notes = "Dinner order",
-                        dateMillis = now - 86400000L
-                    ),
-                    Expense(
-                        amount = 350.00,
-                        category = ExpenseCategory.TRANSPORTATION.displayName,
-                        merchant = "Uber Technologies",
-                        type = "EXPENSE",
-                        paymentMethod = "Credit Card",
-                        source = AccountsResolver.SAMPLE_SOURCE,
-                        rawText = "Uber ride transit fare ₹350.00 debited to card ending 1102",
-                        confidence = 0.94,
-                        notes = "Cab ride to office",
-                        dateMillis = now - 172800000L
-                    ),
-                    Expense(
-                        amount = 2499.00,
-                        category = ExpenseCategory.SHOPPING.displayName,
-                        merchant = "Amazon India",
-                        type = "EXPENSE",
-                        paymentMethod = "Credit Card",
-                        source = AccountsResolver.SAMPLE_SOURCE,
-                        confidence = 1.0,
-                        notes = "Wireless mouse & desk setup",
-                        dateMillis = now - 259200000L
-                    ),
-                    Expense(
-                        amount = 699.00,
-                        category = ExpenseCategory.UTILITIES_AND_BILLS.displayName,
-                        merchant = "Jio Fiber Broadband",
-                        type = "EXPENSE",
-                        paymentMethod = "Bank Transfer",
-                        source = AccountsResolver.SAMPLE_SOURCE,
-                        rawText = "JIO FIBER broadband internet utility bill autopay ₹699.00",
-                        confidence = 0.99,
-                        notes = "Monthly high-speed internet",
-                        dateMillis = now - 432000000L
-                    ),
-                    Expense(
-                        amount = 649.00,
-                        category = ExpenseCategory.ENTERTAINMENT.displayName,
-                        merchant = "Netflix.com",
-                        type = "EXPENSE",
-                        paymentMethod = "Debit Card",
-                        source = AccountsResolver.SAMPLE_SOURCE,
-                        rawText = "NETFLIX.COM monthly subscription streaming fee ₹649.00",
-                        confidence = 0.97,
-                        notes = "Premium 4K streaming plan",
-                        dateMillis = now - 604800000L
-                    ),
-                    Expense(
-                        amount = 65000.00,
-                        category = ExpenseCategory.INCOME.displayName,
-                        merchant = "Infosys Technologies",
-                        type = "INCOME",
-                        paymentMethod = "Direct Deposit",
-                        source = AccountsResolver.SAMPLE_SOURCE,
-                        rawText = "Salary credited of ₹65,000.00 from INFOSYS TECHNOLOGIES to your account",
-                        confidence = 0.99,
-                        notes = "Monthly salary deposit",
-                        dateMillis = now - 864000000L
-                    )
-                )
-                expenseDao.insertExpenses(samples)
-            }
-            prefs?.edit()?.putBoolean(KEY_SEEDED_SAMPLES, true)?.apply()
-        } catch (_: Exception) { }
     }
 }

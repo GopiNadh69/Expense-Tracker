@@ -46,10 +46,10 @@ class SmsHistoryEditTest {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        val prefs = context.getSharedPreferences("sms_edit_test_prefs", Context.MODE_PRIVATE).apply {
+        context.getSharedPreferences("sms_edit_test_prefs", Context.MODE_PRIVATE).apply {
             edit().clear().commit()
         }
-        repository = ExpenseRepository(db.expenseDao(), db.smsLogDao(), prefs)
+        repository = ExpenseRepository(db.expenseDao(), db.smsLogDao())
     }
 
     @After
